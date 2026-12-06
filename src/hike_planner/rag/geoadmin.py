@@ -109,6 +109,11 @@ def track(stage_id: str) -> list[Point]:
 
 def profile(points: list[Point]) -> list[tuple[float, float]]:
     """(distance from start in m, altitude in m) sampled along the track."""
+    return [(d, alt) for d, alt, _, _ in profile_points(points)]
+
+
+def profile_points(points: list[Point]) -> list[tuple[float, float, float, float]]:
+    """(distance m, altitude m, east, north) sampled along the track."""
     line = sample(points, 400)
     result = cached_json(
         "geoadmin-profile",
@@ -120,7 +125,11 @@ def profile(points: list[Point]) -> list[tuple[float, float]]:
             "nb_points": 300,
         },
     )
-    return [(p["dist"], p["alts"]["DTM2"]) for p in result if p["alts"].get("DTM2") is not None]
+    return [
+        (p["dist"], p["alts"]["DTM2"], p["easting"], p["northing"])
+        for p in result
+        if p["alts"].get("DTM2") is not None
+    ]
 
 
 def canton(point: Point) -> str | None:
