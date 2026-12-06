@@ -122,3 +122,11 @@ def search(
         "ORDER BY embedding <=> %(q)s LIMIT %(limit)s"
     )
     return conn.execute(sql, params).fetchall()
+
+
+def get_route(conn: psycopg.Connection, route_id: str) -> dict | None:
+    return conn.execute(
+        "SELECT id, title, canton, distance_km, ascent_m, descent_m, max_alt_m, hiking_time_min, "
+        "start_lat, start_lon, end_lat, end_lon, card, source_url FROM routes WHERE id = %s",
+        (route_id,),
+    ).fetchone()
