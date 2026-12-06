@@ -27,13 +27,17 @@ def cached_json(
     data: dict[str, Any] | None = None,
     retries: int = 5,
     pause_s: float = 0.0,
+    max_age_s: float | None = None,
 ) -> Any:
-    """GET/POST `url` and return its JSON, caching the response under data/raw/<namespace>/."""
+    """GET/POST `url` and return its JSON, caching the response under data/raw/<namespace>/.
+
+    Cached responses are reused forever unless `max_age_s` is given.
+    """
     key = hashlib.sha256(
         json.dumps([method, url, params, data], sort_keys=True).encode()
     ).hexdigest()
     path = CACHE_DIR / namespace / f"{key[:32]}.json"
-    if path.exists():
+    if path.exists() and (max_age_s is None or time.time() - path.stat().st_mtime < max_age_s):
         return json.loads(path.read_text())
 
     for attempt in range(retries):
