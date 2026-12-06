@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env
+.pytest_cache/
+.ruff_cache/
+dist/
+*.egg-info/
+data/raw/
+data/index/
+evals/results/
+.DS_Store
