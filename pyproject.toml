@@ -22,6 +22,8 @@ hike-ingest = "hike_planner.rag.ingest:main"
 hike-search = "hike_planner.rag.search:main"
 hike-plan = "hike_planner.agent:main"
 hike-web = "hike_planner.web.app:main"
+hike-network = "hike_planner.network.load:main"
+hike-route = "hike_planner.network.route:main"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
