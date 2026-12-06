@@ -73,10 +73,10 @@ forecast in the region*. Each run records:
 ## Roadmap
 
 - [x] Trail data ingestion
-- [ ] Semantic search over the index
+- [x] Semantic search over the index
 - [x] Train connection tool
 - [x] Weather and daylight tools
-- [ ] Agent loop
+- [x] Agent loop
 - [ ] Evaluation suite and results table
 - [ ] Optional: expose the tools as an MCP server
 
@@ -104,6 +104,7 @@ podman compose up -d               # Postgres + pgvector (or: docker compose up 
 
 hike-ingest --limit 20             # a quick sample; drop --limit for all stages
 hike-search "lake view, easy walk" --max-hours 4
+hike-plan --trace "Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"
 ```
 
 ## License
