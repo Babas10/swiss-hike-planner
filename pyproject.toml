@@ -7,11 +7,13 @@ requires-python = ">=3.12"
 license = "MIT"
 dependencies = [
     "anthropic",
+    "fastapi",
     "httpx",
     "numpy",
     "pgvector",
     "psycopg[binary]",
     "python-dotenv",
+    "uvicorn",
     "voyageai",
 ]
 
@@ -19,6 +21,7 @@ dependencies = [
 hike-ingest = "hike_planner.rag.ingest:main"
 hike-search = "hike_planner.rag.search:main"
 hike-plan = "hike_planner.agent:main"
+hike-web = "hike_planner.web.app:main"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
