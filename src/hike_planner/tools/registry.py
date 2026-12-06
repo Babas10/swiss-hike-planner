@@ -1,0 +1,226 @@
+"""The tools Claude can call: JSON schemas plus the Python functions behind them.
+
+Every tool returns short plain text. The agent never sees raw API responses,
+which keeps tokens low and makes it easy to check later what Claude was told.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import date, time
+
+from hike_planner.rag import search, store
+from hike_planner.tools import trains, weather
+
+
+class ToolError(Exception):
+    """A problem Claude can fix (bad id, impossible date); returned with is_error."""
+
+
+def _hours_minutes(minutes: int) -> str:
+    return f"{minutes // 60}h{minutes % 60:02d}"
+
+
+def _highlights(card: str, max_line: int = 160) -> list[str]:
+    """The 'Along the way' lines and Wikipedia titles from a route card, shortened."""
+    lines, section = [], None
+    for line in card.splitlines():
+        if line.startswith("## "):
+            section = line[3:]
+        elif line.startswith("- ") and section == "Along the way":
+            lines.append(line[2:][:max_line])
+        elif line.startswith("- ") and section and section.startswith("Nearby"):
+            lines.append("Wikipedia: " + line[2:].split(":", 1)[0])
+    return lines
+
+
+def _stop_name(lat: float, lon: float) -> str:
+    stops = trains.nearest_stops(lat, lon, limit=1)
+    return f"{stops[0].name} ({stops[0].distance_m} m away)" if stops else "no stop found nearby"
+
+
+def search_routes(
+    query: str,
+    max_hours: float | None = None,
+    min_hours: float | None = None,
+    max_ascent_m: int | None = None,
+    max_altitude_m: int | None = None,
+    cantons: list[str] | None = None,
+    limit: int = 5,
+) -> str:
+    filters = store.Filters(
+        max_hiking_time_min=round(max_hours * 60) if max_hours else None,
+        min_hiking_time_min=round(min_hours * 60) if min_hours else None,
+        max_ascent_m=max_ascent_m,
+        max_altitude_m=max_altitude_m,
+        cantons=cantons,
+    )
+    rows = search.search_routes(query, filters, min(limit, 8))
+    if not rows:
+        return "No route matches these filters. Try relaxing them."
+    blocks = []
+    for r in rows:
+        blocks.append(
+            "\n".join(
+                [
+                    f"[{r['id']}] {r['title']} (canton {r['canton'] or 'n/a'})",
+                    (
+                        f"  {r['distance_km']} km, +{r['ascent_m']} m / -{r['descent_m']} m, "
+                        f"highest point {r['max_alt_m']} m, "
+                        f"walking time about {_hours_minutes(r['hiking_time_min'])} without breaks"
+                    ),
+                    f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
+                    f"  End stop: {_stop_name(r['end_lat'], r['end_lon'])}",
+                    *(f"  {h}" for h in _highlights(r["card"])),
+                ]
+            )
+        )
+    return "\n\n".join(blocks)
+
+
+def get_forecast(route_id: str, day: str) -> str:
+    with store.connect() as conn:
+        route = store.get_route(conn, route_id)
+    if route is None:
+        raise ToolError(f"Unknown route id {route_id!r}; use an id from search_routes.")
+    try:
+        forecast = weather.forecast(
+            route["start_lat"], route["start_lon"], _date(day), elevation_m=route["max_alt_m"]
+        )
+    except weather.ForecastUnavailable as exc:
+        raise ToolError(str(exc)) from exc
+    return f"[{route_id}] at its highest point: {forecast.summary()}"
+
+
+def find_connections(
+    origin: str, destination: str, day: str, at: str, arrive_by: bool = False
+) -> str:
+    connections = trains.find_connections(
+        origin, destination, _date(day), _time(at), arrive_by=arrive_by, limit=3
+    )
+    if not connections:
+        return f"No connections found from {origin} to {destination}. Check the stop names."
+    return "\n".join(c.summary() for c in connections)
+
+
+def _date(value: str) -> date:
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ToolError(f"Dates must look like 2026-12-12, got {value!r}.") from exc
+
+
+def _time(value: str) -> time:
+    try:
+        return time.fromisoformat(value)
+    except ValueError as exc:
+        raise ToolError(f"Times must look like 08:30, got {value!r}.") from exc
+
+
+HANDLERS: dict[str, Callable[..., str]] = {
+    "search_routes": search_routes,
+    "get_forecast": get_forecast,
+    "find_connections": find_connections,
+}
+
+_NULLABLE_NUMBER = {"type": ["number", "null"]}
+_NULLABLE_INT = {"type": ["integer", "null"]}
+
+TOOLS = [
+    {
+        "name": "search_routes",
+        "description": (
+            "Search the ~1000 stages of the official Swiss hiking network by meaning, with "
+            "optional hard limits. Returns for each match: route id, distance, climb, highest "
+            "point, estimated walking time without breaks, the nearest public transport stops "
+            "at start and end, and places along the way. Describe what the hiker wants in "
+            "`query` (scenery, difficulty, region), and put numeric limits in the filters."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "What the hiker is looking for, e.g. 'lake view, vineyards'.",
+                },
+                "max_hours": {**_NULLABLE_NUMBER, "description": "Max walking time in hours."},
+                "min_hours": {**_NULLABLE_NUMBER, "description": "Min walking time in hours."},
+                "max_ascent_m": {**_NULLABLE_INT, "description": "Max total climb in metres."},
+                "max_altitude_m": {
+                    **_NULLABLE_INT,
+                    "description": "Max altitude in metres, e.g. to avoid snow in winter.",
+                },
+                "cantons": {
+                    "type": ["array", "null"],
+                    "items": {"type": "string"},
+                    "description": "Two-letter canton codes, e.g. ['ZH', 'SZ'].",
+                },
+                "limit": {"type": "integer", "description": "Number of results, 1 to 8."},
+            },
+            "required": [
+                "query",
+                "max_hours",
+                "min_hours",
+                "max_ascent_m",
+                "max_altitude_m",
+                "cantons",
+                "limit",
+            ],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "get_forecast",
+        "description": (
+            "Weather for a route on a given day, at the route's highest point, between 08:00 and "
+            "18:00: conditions, temperature, precipitation, wind gusts, snow on the ground, "
+            "freezing level, sunrise and sunset. Only today and the next 15 days are available."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "route_id": {"type": "string", "description": "Route id from search_routes."},
+                "day": {"type": "string", "description": "Date as YYYY-MM-DD."},
+            },
+            "required": ["route_id", "day"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "find_connections",
+        "description": (
+            "Public transport connections in Switzerland (train, bus, boat, cable car). Returns "
+            "up to 3 options with times and changes. Use stop names as given by search_routes "
+            "or well-known stations like 'Zürich HB'. With arrive_by=true, `at` is the latest "
+            "arrival time; otherwise it is the earliest departure time."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "origin": {"type": "string"},
+                "destination": {"type": "string"},
+                "day": {"type": "string", "description": "Date as YYYY-MM-DD."},
+                "at": {"type": "string", "description": "Time as HH:MM."},
+                "arrive_by": {"type": "boolean"},
+            },
+            "required": ["origin", "destination", "day", "at", "arrive_by"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+]
+
+
+def run_tool(name: str, arguments: dict) -> tuple[str, bool]:
+    """Run a tool; returns (text for Claude, is_error)."""
+    handler = HANDLERS.get(name)
+    if handler is None:
+        return f"Unknown tool {name!r}.", True
+    try:
+        return handler(**arguments), False
+    except ToolError as exc:
+        return str(exc), True
+    except Exception as exc:  # noqa: BLE001 - surface any failure to Claude instead of crashing
+        return f"The {name} tool failed: {type(exc).__name__}: {exc}", True
