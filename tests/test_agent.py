@@ -70,7 +70,7 @@ def test_runs_tools_until_claude_answers(fake_tools):
             NS(stop_reason="end_turn", usage=usage(cached=80), content=[text("Take route 1.04.")]),
         ]
     )
-    run = agent.plan("A lake hike", today=date(2026, 12, 6), client=client)
+    run = agent.plan("A lake hike", today=date(2026, 12, 6), model="claude-opus-5-5", client=client)
 
     assert run.answer == "Take route 1.04."
     assert run.stop_reason == "end_turn"
@@ -86,7 +86,7 @@ def test_runs_tools_until_claude_answers(fake_tools):
 
 def test_date_is_in_the_user_turn_so_the_system_prompt_stays_cacheable(fake_tools):
     client = FakeClient([NS(stop_reason="end_turn", usage=usage(), content=[text("ok")])])
-    agent.plan("Hike?", today=date(2026, 12, 6), client=client)
+    agent.plan("Hike?", today=date(2026, 12, 6), model="claude-opus-5-5", client=client)
     request = client.requests[0]
     assert "2026" not in request["system"]
     assert request["messages"][0]["content"].startswith("Today is Sunday 06 December 2026.")
@@ -99,14 +99,14 @@ def test_stops_after_max_turns(fake_tools, monkeypatch):
         usage=usage(),
         content=[tool_use("t", "search_routes", {"query": "x"})],
     )
-    run = agent.plan("Hike?", client=FakeClient([looping] * 3))
+    run = agent.plan("Hike?", model="claude-opus-5-5", client=FakeClient([looping] * 3))
     assert run.stop_reason == "max_turns"
     assert "Stopped after too many tool calls" in run.answer
 
 
 def test_refusal_is_reported(fake_tools):
     client = FakeClient([NS(stop_reason="refusal", usage=usage(), content=[])])
-    run = agent.plan("Hike?", client=client)
+    run = agent.plan("Hike?", model="claude-opus-5-5", client=client)
     assert run.stop_reason == "refusal"
     assert run.answer == "The request was declined."
 
@@ -124,7 +124,11 @@ def test_tool_data_is_kept_for_the_web_page(fake_tools):
         ]
     )
     run = agent.plan(
-        "Hike?", mode="options", client=client, on_tool=lambda name, args: seen.append(name)
+        "Hike?",
+        mode="options",
+        model="claude-opus-5-5",
+        client=client,
+        on_tool=lambda name, args: seen.append(name),
     )
     assert run.outputs["present_options"] == {"route": {"id": "84.07"}}
     assert run.tool_calls[0].result == "Shown."  # the model only sees the short text

@@ -110,13 +110,13 @@ Needs Python 3.12+, Podman or Docker, and API keys for Anthropic and
 ```bash
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
-cp .env.example .env               # add ANTHROPIC_API_KEY and VOYAGE_API_KEY
+cp .env.example .env               # add VOYAGE_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY
 podman compose up -d               # Postgres + pgvector (or: docker compose up -d)
 
 hike-ingest --limit 20             # a quick sample; drop --limit for all stages
 hike-search "lake view, easy walk" --max-hours 4
 hike-plan --trace "Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"
-hike-plan --model deepseek/deepseek-v4.1-flash-1017 "..."   # needs OPENROUTER_API_KEY
+hike-plan --model claude-opus-5-5 "..."   # default: DeepSeek V4.1 Flash via OpenRouter
 hike-web                           # http://127.0.0.1:8000
 ```
 

@@ -2,7 +2,7 @@
 
     hike-plan "Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"
     hike-plan --trace "..."                                    # show tool calls and cost
-    hike-plan --model deepseek/deepseek-v4.1-flash-1017 "..."  # any model on OpenRouter
+    hike-plan --model claude-opus-5-5 "..."                    # Claude, on the Anthropic API
 
 Two modes:
     plan     the whole trip: route, weather, trains out and back (CLI, evaluations)
@@ -30,17 +30,18 @@ import httpx
 
 from hike_planner.tools.registry import ToolOutput, run_tool, tools
 
-DEFAULT_MODEL = "claude-opus-5-5"
+# Cheap default while developing: about $0.001 per request vs $0.045 for Opus 5.5.
+DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 MAX_TURNS = 15
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # Models offered in the web page. Prices in USD per million tokens, checked 2026-12-06
 # (platform.claude.com/docs/en/about-claude/pricing and openrouter.ai/api/v1/models).
 MODELS = {
+    "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
     "claude-opus-5-5": "Claude Opus 5.5",
     "claude-sonnet-5-5": "Claude Sonnet 5.5",
     "claude-haiku-5-5": "Claude Haiku 5.5",
-    "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
     "google/gemini-4-carbon": "Gemini 4 Carbon",
 }
 # Claude: (input, 5-minute cache write, cache read, output). OpenRouter reports its own cost.
