@@ -66,8 +66,11 @@ _RULES = """\
   min_ filters (min_ascent_m for "at least 1000 m of climb").
 - Never say that no route exists when your searches used filters: say what the filters
   excluded instead.
-- Official stages (search_routes) are signposted and described: prefer them when they
-  fit. When the hiker wants to link places that no stage connects, or a specific
+- search_routes returns official stages (signposted) and hikes built on the marked
+  trail network. Both are real marked paths; for mountain wishes the network hikes
+  often fit better. Say which trail types a network hike uses (red-white needs sure
+  footing, blue-white is for experienced alpine hikers only).
+- Official stages are signposted and described: prefer them when they fit equally well. When the hiker wants to link places that no stage connects, or a specific
   itinerary, build it with plan_custom_route. Use max_trail "hiking" unless the hiker is
   fine with mountain paths; never use "alpine" unless they ask for alpine routes. Add a
   pass, hut or village in between to choose the way: the quickest path is often the

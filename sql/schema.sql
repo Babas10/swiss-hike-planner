@@ -24,3 +24,8 @@ CREATE TABLE IF NOT EXISTS routes (
 
 CREATE INDEX IF NOT EXISTS routes_embedding_idx
     ON routes USING hnsw (embedding vector_cosine_ops);
+
+-- Hikes generated from the trail network (`hike-catalog`) live in the same table, so
+-- one search covers both. They carry their own elevation profile: [km, alt, lat, lon].
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS generated BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS profile JSONB;

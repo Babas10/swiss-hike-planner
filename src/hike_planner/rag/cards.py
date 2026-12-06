@@ -56,11 +56,14 @@ class Route:
     articles: list[wikipedia.Article] = field(default_factory=list)
     track: list[geo.Point] = field(default_factory=list, repr=False)  # (lat, lon), not stored
     card: str = ""
+    intro: str = ""  # replaces the "Stage x of ..." line for generated hikes
+    generated: bool = False
+    profile: list[list[float]] | None = field(default=None, repr=False)
 
     def to_row(self) -> dict:
         row = asdict(self)
-        row.pop("articles")
-        row.pop("track")
+        for key in ("articles", "track", "intro"):
+            row.pop(key)
         return row
 
 
@@ -122,7 +125,8 @@ def render_card(route: Route) -> str:
     hours, minutes = divmod(route.hiking_time_min, 60)
     lines = [
         f"# {route.title}",
-        f"Stage {route.id} of the Swiss hiking network (route {route.route_number}), canton {route.canton or 'unknown'}.",
+        route.intro
+        or f"Stage {route.id} of the Swiss hiking network (route {route.route_number}), canton {route.canton or 'unknown'}.",
         (
             f"Distance {route.distance_km} km, {route.ascent_m} m up, {route.descent_m} m down, "
             f"between {route.min_alt_m} m and {route.max_alt_m} m altitude. "

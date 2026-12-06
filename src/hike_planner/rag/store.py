@@ -34,6 +34,8 @@ COLUMNS = [
     "places",
     "card",
     "source_url",
+    "generated",
+    "profile",
 ]
 
 
@@ -61,7 +63,16 @@ def upsert_routes(conn: psycopg.Connection, rows: Iterable[dict]) -> int:
     count = 0
     with conn.cursor() as cur:
         for row in rows:
-            cur.execute(sql, {**row, "places": Jsonb(row["places"])})
+            profile = row.get("profile")
+            cur.execute(
+                sql,
+                {
+                    **row,
+                    "places": Jsonb(row["places"]),
+                    "generated": row.get("generated", False),
+                    "profile": Jsonb(profile) if profile is not None else None,
+                },
+            )
             count += 1
     conn.commit()
     return count
@@ -92,6 +103,7 @@ class Filters:
     min_ascent_m: int | None = None
     max_altitude_m: int | None = None
     cantons: list[str] | None = None
+    official_only: bool = False
 
 
 def search(
@@ -108,6 +120,8 @@ def search(
     if filters.max_ascent_m is not None:
         where.append("ascent_m <= %(max_ascent)s")
         params["max_ascent"] = filters.max_ascent_m
+    if filters.official_only:
+        where.append("NOT generated")
     if filters.min_ascent_m is not None:
         where.append("ascent_m >= %(min_ascent)s")
         params["min_ascent"] = filters.min_ascent_m
@@ -120,7 +134,7 @@ def search(
 
     sql = (
         "SELECT id, title, canton, distance_km, ascent_m, descent_m, max_alt_m, hiking_time_min, "
-        "start_lat, start_lon, end_lat, end_lon, card, source_url, "
+        "start_lat, start_lon, end_lat, end_lon, card, source_url, generated, "
         "1 - (embedding <=> %(q)s) AS similarity "
         f"FROM routes WHERE {' AND '.join(where)} "
         "ORDER BY embedding <=> %(q)s LIMIT %(limit)s"
@@ -135,7 +149,8 @@ def get_route(conn: psycopg.Connection, route_id: str) -> dict | None:
         return row["route"] if row else None
     return conn.execute(
         "SELECT id, title, canton, distance_km, ascent_m, descent_m, max_alt_m, hiking_time_min, "
-        "start_lat, start_lon, end_lat, end_lon, card, source_url FROM routes WHERE id = %s",
+        "start_lat, start_lon, end_lat, end_lon, card, source_url, generated "
+        "FROM routes WHERE id = %s",
         (route_id,),
     ).fetchone()
 
@@ -158,6 +173,8 @@ def save_custom_route(conn: psycopg.Connection, route: dict, profile: list) -> N
     conn.commit()
 
 
-def get_custom_profile(conn: psycopg.Connection, route_id: str) -> list | None:
-    row = conn.execute("SELECT profile FROM custom_routes WHERE id = %s", (route_id,)).fetchone()
+def get_stored_profile(conn: psycopg.Connection, route_id: str) -> list | None:
+    """The profile of a custom or generated route; None for official stages."""
+    table = "custom_routes" if route_id.startswith(CUSTOM_PREFIX) else "routes"
+    row = conn.execute(f"SELECT profile FROM {table} WHERE id = %s", (route_id,)).fetchone()
     return row["profile"] if row else None

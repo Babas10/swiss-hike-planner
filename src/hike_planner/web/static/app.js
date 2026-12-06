@@ -168,7 +168,7 @@ function renderCards() {
     li.classList.toggle("candidate", !state.picked);
     li.querySelector(".num").textContent = i + 1;
     li.querySelector(".card-title").textContent = route.title;
-    if (route.custom) li.querySelector(".card-title").insertAdjacentHTML("beforeend", ` <span class="tag">Custom route</span>`);
+    if (route.custom) li.querySelector(".card-title").insertAdjacentHTML("beforeend", ` <span class="tag" title="Built on the marked trail network, not a signposted route">Trail network</span>`);
     li.querySelector(".stats").innerHTML = statsHtml(route);
     li.querySelector(".why").textContent = route.why || "";
     li.querySelector(".card-head").addEventListener("click", () => selectRoute(route.id));

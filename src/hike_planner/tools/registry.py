@@ -57,7 +57,9 @@ def route_summary(row: dict) -> dict:
         "id", "title", "canton", "distance_km", "ascent_m", "descent_m", "max_alt_m",
         "hiking_time_min", "start_lat", "start_lon", "end_lat", "end_lon", "source_url",
     )  # fmt: skip
-    return {key: row[key] for key in keys} | {"custom": bool(row.get("custom"))}
+    return {key: row[key] for key in keys} | {
+        "custom": bool(row.get("custom") or row.get("generated"))
+    }
 
 
 def _stop_name(lat: float, lon: float) -> str:
@@ -111,11 +113,18 @@ def search_routes(
             f"walking time about {hours_minutes(r['hiking_time_min'])} without breaks"
         )
         lines = [
-            f"[{r['id']}] {r['title']} (canton {r['canton'] or 'n/a'})",
+            f"[{r['id']}] {r['title']} (canton {r['canton'] or 'n/a'})"
+            + (
+                " - built on the marked trail network, not a signposted route"
+                if r.get("generated")
+                else ""
+            ),
             stats,
             f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
             f"  End stop: {_stop_name(r['end_lat'], r['end_lon'])}",
         ]
+        if r.get("generated"):  # the card's intro: destination, stops and trail types
+            lines.append(f"  {r['card'].splitlines()[1]}")
         if travel_from:
             lines.append(f"  {_travel_text(travel_from, travel.get(r['id']))}")
         lines += [f"  {h}" for h in highlights(r["card"])]
@@ -255,11 +264,15 @@ TOOLS = [
     {
         "name": "search_routes",
         "description": (
-            "Search the ~1000 stages of the official Swiss hiking network by meaning, with "
-            "optional hard limits. Returns for each match: route id, distance, climb, highest "
-            "point, estimated walking time without breaks, the nearest public transport stops "
-            "at start and end, and places along the way. Describe what the hiker wants in "
-            "`query` (scenery, difficulty, region), and put numeric limits in the filters."
+            "Search Swiss day hikes by meaning, with optional hard limits. Covers the ~1000 "
+            "stages of the official signposted network and several thousand hikes built on "
+            "the marked trail network to summits, lakes, passes, huts, waterfalls and "
+            "viewpoints (marked 'built on the marked trail network', with their trail types: "
+            "yellow hiking, red-white mountain, blue-white alpine). Returns for each match: "
+            "route id, distance, climb, highest point, estimated walking time without breaks, "
+            "the nearest public transport stops at start and end, and places along the way. "
+            "Describe what the hiker wants in `query` (scenery, difficulty, region), and put "
+            "numeric limits in the filters."
         ),
         "input_schema": {
             "type": "object",

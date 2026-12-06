@@ -37,9 +37,9 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
     marker along the route.
     """
     route = _route(route_id)
-    if route_id.startswith(store.CUSTOM_PREFIX):
+    if route_id.startswith(store.CUSTOM_PREFIX) or route.get("generated"):
         with store.connect() as conn:
-            profile = store.get_custom_profile(conn, route_id)
+            profile = store.get_stored_profile(conn, route_id)
     else:
         points = geoadmin.profile_points(geoadmin.track(route_id))
         profile = [
