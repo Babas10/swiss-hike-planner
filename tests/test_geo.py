@@ -37,3 +37,13 @@ def test_hiking_time_climb_is_slower_than_descent():
     up = geo.hiking_time_min([(0, 500), (5_000, 1_500)])
     down = geo.hiking_time_min([(0, 1_500), (5_000, 500)])
     assert up > down > geo.hiking_time_min([(0, 500), (5_000, 500)]) * 0.9
+
+
+def test_hiking_time_ignores_terrain_spikes():
+    smooth = [(d, 500 + d * 0.1) for d in range(0, 5001, 100)]
+    spiky = sorted(smooth + [(2500.5, 900.0), (2501.0, 750.0)])  # a cliff next to the path
+    assert geo.hiking_time_min(spiky) < geo.hiking_time_min(smooth) * 1.2
+
+
+def test_hiking_time_is_bounded_on_vertical_steps():
+    assert geo.hiking_time_min([(0, 500), (1, 1500), (1000, 1500)]) < 600

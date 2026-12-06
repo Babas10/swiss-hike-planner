@@ -56,13 +56,22 @@ def hiking_time_min(profile: Sequence[tuple[float, float]]) -> int:
     Tobler's hiking function, applied segment by segment along the elevation
     profile: speed = 6 * exp(-3.5 * |slope + 0.05|) km/h, which peaks at about
     6 km/h on a gentle downhill and drops on steep climbs and descents.
+
+    The terrain model has spikes where a track runs along a cliff, so slopes are
+    measured over stretches of at least `MIN_STRETCH_M` and capped at 100 %.
     """
     hours = 0.0
-    for (d0, a0), (d1, a1) in pairwise(profile):
-        run_m = d1 - d0
-        if run_m <= 0:
+    start_d, start_a = profile[0]
+    for d, a in profile[1:]:
+        run_m = d - start_d
+        if run_m < MIN_STRETCH_M and (d, a) != profile[-1]:
             continue
-        slope = (a1 - a0) / run_m
-        speed_kmh = 6 * math.exp(-3.5 * abs(slope + 0.05))
-        hours += (run_m / 1000) / speed_kmh
+        if run_m > 0:
+            slope = max(-MAX_SLOPE, min(MAX_SLOPE, (a - start_a) / run_m))
+            hours += (run_m / 1000) / (6 * math.exp(-3.5 * abs(slope + 0.05)))
+        start_d, start_a = d, a
     return round(hours * 60)
+
+
+MIN_STRETCH_M = 50
+MAX_SLOPE = 1.0  # 100 %, i.e. 45 degrees: steeper than any marked hiking trail
