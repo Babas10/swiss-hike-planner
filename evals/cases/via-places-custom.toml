@@ -1,0 +1,6 @@
+# Places that no single official stage links: needs the trail network.
+question = "Can I walk from Mürren to Gimmelwald via the Schilthornhütte? Mountain trails are fine, it's for July."
+today = 2026-06-15
+min_options = 1
+includes = ["Mürren", "Schilthornhütte", "Gimmelwald"]
+max_trail = "mountain"

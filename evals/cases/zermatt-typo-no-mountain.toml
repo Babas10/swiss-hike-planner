@@ -1,0 +1,7 @@
+question = "We are in Zermat in July. My parents are 70: only easy yellow-marked paths, maximum 3 hours, and not more than 500 m up."
+today = 2026-06-20
+near = "Zermatt"
+near_km = 15
+max_hours = 3
+max_ascent_m = 500
+max_trail = "hiking"

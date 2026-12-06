@@ -1,0 +1,343 @@
+"""Evaluate the agent on requests whose answers can be checked by a program.
+
+    hike-eval                                     # all cases, default model
+    hike-eval --model claude-haiku-5-5 --model deepseek/deepseek-v4.1-flash-1017
+    hike-eval -k zurich                           # cases whose id contains "zurich"
+
+Each case in evals/cases/*.toml is a hiker's request plus constraints. The agent runs
+in "options" mode (as on the web page), then every option it presents is checked
+against the data, never against the model's own words:
+
+- constraints: walking time, climb, highest point, canton, distance from a place,
+  travel time from the origin (real timetable), loop, trail types, places included;
+- facts: every number in the option's explanation ("+1373 m", "5h37", "2h05 from
+  Zürich", "14.1 km") must match the route data or its card;
+- count: enough options were presented.
+
+A case passes when every option meets every constraint and no fact is wrong.
+Results go to evals/results/<time>-<model>.json; a summary table is printed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import tomllib
+from dataclasses import asdict, dataclass, field
+from datetime import date, datetime
+from pathlib import Path
+
+from hike_planner import agent, geo
+from hike_planner.config import ROOT
+from hike_planner.network import route as network
+from hike_planner.rag import store
+from hike_planner.tools import trains
+
+CASES = ROOT / "evals" / "cases"
+RESULTS = ROOT / "evals" / "results"
+HARDER_TRAILS = {
+    "hiking": ("mountain trail (red-white)", "alpine trail (blue-white)"),
+    "mountain": ("alpine trail (blue-white)",),
+    "alpine": (),
+}
+
+
+@dataclass
+class Case:
+    id: str
+    question: str
+    today: date | None = None
+    min_options: int = 3
+    max_hours: float | None = None
+    min_hours: float | None = None
+    min_ascent_m: int | None = None
+    max_ascent_m: int | None = None
+    max_altitude_m: int | None = None
+    min_altitude_m: int | None = None  # the highest point must reach this
+    cantons: list[str] | None = None
+    near: str | None = None  # every option starts within near_km of this place
+    near_km: float = 30
+    travel_from: str | None = None
+    max_travel_hours: float | None = None
+    loop: bool = False  # every option ends where it starts
+    max_trail: str | None = None  # hiking / mountain: no harder trail type on the card
+    includes: list[str] = field(default_factory=list)  # one option passes all these places
+
+    @classmethod
+    def load(cls, path: Path) -> Case:
+        data = tomllib.loads(path.read_text())
+        return cls(id=path.stem, **data)
+
+
+@dataclass
+class OptionCheck:
+    route_id: str
+    title: str
+    why: str
+    failures: list[str]
+    facts_checked: int
+    wrong_facts: list[str]
+
+
+@dataclass
+class CaseResult:
+    case: str
+    model: str
+    passed: bool
+    options: list[OptionCheck]
+    case_failures: list[str]
+    seconds: float
+    cost_usd: float
+    tool_calls: int
+    answer: str
+    error: str | None = None
+
+
+# --- Checks -------------------------------------------------------------------------
+
+
+def check_option(case: Case, option: dict, route: dict, travel_min: int | None) -> OptionCheck:
+    failures = []
+    minutes = route["hiking_time_min"]
+    if case.max_hours and minutes > case.max_hours * 60:
+        failures.append(f"walk {minutes} min > {case.max_hours} h")
+    if case.min_hours and minutes < case.min_hours * 60:
+        failures.append(f"walk {minutes} min < {case.min_hours} h")
+    if case.min_ascent_m and route["ascent_m"] < case.min_ascent_m:
+        failures.append(f"climb {route['ascent_m']} m < {case.min_ascent_m} m")
+    if case.max_ascent_m and route["ascent_m"] > case.max_ascent_m:
+        failures.append(f"climb {route['ascent_m']} m > {case.max_ascent_m} m")
+    if case.max_altitude_m and route["max_alt_m"] > case.max_altitude_m:
+        failures.append(f"highest point {route['max_alt_m']} m > {case.max_altitude_m} m")
+    if case.min_altitude_m and route["max_alt_m"] < case.min_altitude_m:
+        failures.append(f"highest point {route['max_alt_m']} m < {case.min_altitude_m} m")
+    if case.cantons:
+        canton = route.get("canton") or canton_at(route["start_lat"], route["start_lon"])
+        if canton not in case.cantons:
+            failures.append(f"canton {canton} not in {case.cantons}")
+    if case.near:
+        km = distance_km(place_lat_lon(case.near), (route["start_lat"], route["start_lon"]))
+        if km > case.near_km:
+            failures.append(f"starts {km:.0f} km from {case.near} (> {case.near_km})")
+    if case.max_travel_hours:
+        if travel_min is None:
+            failures.append(f"no connection from {case.travel_from}")
+        elif travel_min > case.max_travel_hours * 60:
+            failures.append(f"travel {travel_min} min > {case.max_travel_hours} h")
+    if case.loop:
+        gap = distance_km(
+            (route["start_lat"], route["start_lon"]), (route["end_lat"], route["end_lon"])
+        )
+        if gap > 1:
+            failures.append(f"not a loop: ends {gap:.1f} km from the start")
+    if case.max_trail:
+        card = route.get("card", "")
+        harder = [t for t in HARDER_TRAILS[case.max_trail] if t in card]
+        if harder:
+            failures.append(f"uses {', '.join(harder)}")
+    checked, wrong = check_facts(option.get("why", ""), route, travel_min)
+    return OptionCheck(
+        option["id"], option["title"], option.get("why", ""), failures, checked, wrong
+    )
+
+
+_NUMBER = r"\d{1,2}[,’' ]\d{3}|\d+"
+FACT_PATTERNS = {
+    "metres": re.compile(rf"(?<![\d.,])({_NUMBER})\s?m\b(?!in)"),
+    "km": re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s?km\b"),
+    # "5h37", "5 h 37"; or rounded: "5 h", "6.5 hours", "about 6 hours"
+    "duration": re.compile(
+        r"(?<![\d.,])(\d{1,2})\s?h\s?(\d{2})\b|(?<![\d.,])(\d{1,2}(?:[.,]5)?)\s?h(?:ours?)?\b(?!\s?\d)"
+    ),
+}
+
+
+def check_facts(text: str, route: dict, travel_min: int | None) -> tuple[int, list[str]]:
+    """Numbers the model quoted that match neither the route data nor its card."""
+    card = route.get("card", "")
+    known_m = {route["ascent_m"], route["descent_m"], route["max_alt_m"], route.get("min_alt_m")}
+    known_m |= {
+        int(n.replace(",", "").replace("’", "").replace("'", ""))
+        for n in re.findall(rf"({_NUMBER})\s?m\b", card)
+    }
+    known_km = {float(route["distance_km"])} | {
+        float(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s?km", card)
+    }
+    known_m |= {round(km * 1000) for km in known_km if km < 5}  # "0.2 km" said as "200 m"
+    known_min = {route["hiking_time_min"]} | ({travel_min} if travel_min else set())
+    checked, wrong = 0, []
+    for match in FACT_PATTERNS["metres"].finditer(text):
+        value = int(re.sub(r"\D", "", match.group(1)))
+        if value < 100:  # "50 m from the stop": not a route figure
+            continue
+        checked += 1
+        if not any(k and abs(value - k) <= max(15, 0.02 * k) for k in known_m):
+            wrong.append(match.group(0))
+    for match in FACT_PATTERNS["km"].finditer(text):
+        value = float(match.group(1).replace(",", "."))
+        checked += 1
+        if not any(abs(value - k) <= max(0.3, 0.03 * k) for k in known_km):
+            wrong.append(match.group(0))
+    for match in FACT_PATTERNS["duration"].finditer(text):
+        if match.group(3):  # "5 h", "about 6 hours": rounded, accept within 45 min
+            value, tolerance = round(float(match.group(3).replace(",", ".")) * 60), 45
+        else:
+            value, tolerance = int(match.group(1)) * 60 + int(match.group(2)), 5
+        checked += 1
+        if not any(abs(value - k) <= tolerance for k in known_min):
+            wrong.append(match.group(0))
+    return checked, wrong
+
+
+def canton_at(lat: float, lon: float) -> str | None:
+    east, north = geo.wgs84_to_lv95(lat, lon)
+    with store.connect() as conn:
+        row = conn.execute(
+            "SELECT canton FROM stops ORDER BY geom <-> ST_SetSRID(ST_MakePoint(%s, %s), 2056) LIMIT 1",
+            (east, north),
+        ).fetchone()
+    return row["canton"] if row else None
+
+
+def place_lat_lon(name: str) -> tuple[float, float]:
+    place = network.find_place(name)
+    return geo.lv95_to_wgs84(place.east, place.north)
+
+
+def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
+    ea, na = geo.wgs84_to_lv95(*a)
+    eb, nb = geo.wgs84_to_lv95(*b)
+    return ((ea - eb) ** 2 + (na - nb) ** 2) ** 0.5 / 1000
+
+
+# --- Running ------------------------------------------------------------------------
+
+
+def run_case(case: Case, model: str) -> CaseResult:
+    presented: dict = {}
+
+    def on_result(name, output, is_error):
+        if name == "present_options" and not is_error and output.data:
+            presented.update(output.data)
+
+    try:
+        run = agent.plan(
+            case.question, mode="options", model=model, today=case.today, on_result=on_result
+        )
+    except Exception as exc:  # noqa: BLE001  (a failed run fails the case, not the suite)
+        return CaseResult(
+            case.id, model, False, [], [], 0, 0, 0, "", f"{type(exc).__name__}: {exc}"
+        )
+
+    options = presented.get("options", [])
+    checks, case_failures = [], []
+    with store.connect() as conn:
+        for option in options:
+            route = store.get_route(conn, option["id"]) or {}
+            route = {**route, **{k: v for k, v in option.items() if k != "why"}}
+            travel = None
+            if case.travel_from:
+                travel = option.get("travel_min") or trains.travel_minutes(
+                    case.travel_from, route["start_lat"], route["start_lon"]
+                )
+            checks.append(check_option(case, option, route, travel))
+    if len(options) < case.min_options:
+        case_failures.append(f"{len(options)} options < {case.min_options}")
+    if case.includes:
+
+        def covers(o):
+            text = (o["title"] + " " + (store_card(o["id"]))).casefold()
+            return all(p.casefold() in text for p in case.includes)
+
+        if not any(covers(o) for o in options):
+            case_failures.append(f"no option goes through {' and '.join(case.includes)}")
+    passed = not case_failures and all(not c.failures and not c.wrong_facts for c in checks)
+    return CaseResult(
+        case.id,
+        model,
+        passed,
+        checks,
+        case_failures,
+        round(run.seconds, 1),
+        round(run.cost_usd, 5),
+        len(run.tool_calls),
+        run.answer,
+    )
+
+
+def store_card(route_id: str) -> str:
+    with store.connect() as conn:
+        route = store.get_route(conn, route_id) or {}
+    return route.get("card", "")
+
+
+def summarize(model: str, results: list[CaseResult]) -> dict:
+    options = [o for r in results for o in r.options]
+    facts = sum(o.facts_checked for o in options)
+    wrong = sum(len(o.wrong_facts) for o in options)
+    return {
+        "model": model,
+        "cases": len(results),
+        "passed": sum(r.passed for r in results),
+        "options_ok": f"{sum(not o.failures for o in options)}/{len(options)}",
+        "facts_wrong": f"{wrong}/{facts}",
+        "errors": sum(r.error is not None for r in results),
+        "median_s": sorted(r.seconds for r in results)[len(results) // 2] if results else 0,
+        "cost_usd": round(sum(r.cost_usd for r in results), 4),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    parser.add_argument("--model", action="append", help="repeat to compare models")
+    parser.add_argument("-k", help="only cases whose id contains this")
+    parser.add_argument("-v", "--verbose", action="store_true", help="print every failure")
+    args = parser.parse_args(argv)
+
+    cases = [Case.load(p) for p in sorted(CASES.glob("*.toml")) if not args.k or args.k in p.stem]
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    summaries = []
+    for model in args.model or [agent.DEFAULT_MODEL]:
+        results = []
+        for case in cases:
+            result = run_case(case, model)
+            results.append(result)
+            mark = "PASS" if result.passed else "FAIL"
+            print(
+                f"{mark}  {model:36} {case.id:32} {result.seconds:5.1f} s  ${result.cost_usd:.4f}"
+            )
+            if args.verbose or not result.passed:
+                for problem in result_problems(result):
+                    print(f"        {problem}")
+        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        out = RESULTS / f"{stamp}-{model.replace('/', '_')}.json"
+        out.write_text(json.dumps([asdict(r) for r in results], indent=2, ensure_ascii=False))
+        summaries.append(summarize(model, results))
+
+    print()
+    header = list(summaries[0])
+    print(" | ".join(header))
+    print(" | ".join("---" for _ in header))
+    for s in summaries:
+        print(" | ".join(str(s[h]) for h in header))
+    return 0
+
+
+def result_problems(result: CaseResult) -> list[str]:
+    problems = [f"error: {result.error}"] if result.error else []
+    problems += result.case_failures
+    for o in result.options:
+        for f in o.failures:
+            problems.append(f"{o.route_id} {o.title[:40]}: {f}")
+        if o.wrong_facts:
+            problems.append(
+                f"{o.route_id} {o.title[:40]}: facts not in the data: {', '.join(o.wrong_facts)}"
+            )
+    return problems
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

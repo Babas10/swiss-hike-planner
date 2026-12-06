@@ -1,0 +1,7 @@
+question = "Half-day hike in Appenzell with at least 600 m of climbing but under 4 hours, from St. Gallen within an hour."
+today = 2026-06-01
+cantons = ["AI", "AR", "SG"]
+min_ascent_m = 600
+max_hours = 4
+travel_from = "St. Gallen"
+max_travel_hours = 1

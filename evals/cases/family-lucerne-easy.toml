@@ -1,0 +1,7 @@
+question = "Easy family walk near Lucerne with kids aged 6 and 8, at most 2.5 hours of walking and no steep climbs, no mountain paths. Ideally by a lake."
+today = 2026-05-10
+near = "Luzern"
+near_km = 40
+max_hours = 2.5
+max_ascent_m = 400
+max_trail = "hiking"

@@ -25,6 +25,7 @@ hike-web = "hike_planner.web.app:main"
 hike-network = "hike_planner.network.load:main"
 hike-route = "hike_planner.network.route:main"
 hike-catalog = "hike_planner.network.catalog:main"
+hike-eval = "hike_planner.evaluate:main"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]

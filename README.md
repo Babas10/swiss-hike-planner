@@ -124,13 +124,35 @@ the rest of the catalogue ahead of time, with no model involved:
 
 ## Evaluation
 
-Each case in `evals/cases/` is a request with constraints that can be verified without a human,
-for example *back by 18:00* (checked against the real timetable), *duration ≤ 4 h* and *no rain
-forecast in the region*. Each run records:
+`hike-eval` runs the agent on the requests in `evals/cases/` (one TOML file each: a
+question plus constraints) and checks every option it presents against the data, never
+against the model's own words:
 
-- how many requests meet every constraint
-- how often the agent invents a trail or a train connection
-- latency and cost per request
+- **Constraints**: walking time, climb, highest point, canton, distance from a place,
+  travel time from the origin (real timetable), loop, trail types, places included.
+- **Facts**: every number in an option's explanation ("+1373 m", "5h37", "14,1 km",
+  "2h05 from Zürich") must match the route data or its card. This catches invented
+  figures; it can also flag a restated limit ("below 1200 m") as a false positive.
+- **Count**: enough options were presented.
+
+A case passes when every option meets every constraint and no figure is wrong.
+
+```bash
+hike-eval --model deepseek/deepseek-v4.1-flash-1017 --model claude-haiku-5-5 -v
+```
+
+First results (12 cases, December 2026):
+
+| Model | Cases passed | Options within constraints | Figures not in the data | Median time | Cost (12 cases) |
+|---|---|---|---|---|---|
+| DeepSeek V4.1 Flash | 10/12 | 51/53 | 0/121 | 14 s | $0.016 |
+| Claude Haiku 5.5 | 8/12 | 40/41 | 4/125 | 9 s | $0.024 |
+
+What it found:
+- Both models offered a generated hike with a red-white section to parents who asked for
+  yellow paths only: the trail types are on the card, but the search cannot filter them.
+- Loops: models picked one-way hikes or too few options when asked for a round trip.
+- One loop request ran for 20 minutes: the loop router needs a query timeout.
 
 ## Roadmap
 
@@ -145,7 +167,7 @@ forecast in the region*. Each run records:
 - [x] Agent loop
 - [x] Web page with swisstopo map, elevation profile, weather and trains
 - [x] Other models through OpenRouter (DeepSeek, Gemini, ...)
-- [ ] Evaluation suite and results table
+- [x] Evaluation suite and results table
 - [ ] Optional: expose the tools as an MCP server
 
 ## Data sources

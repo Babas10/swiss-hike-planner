@@ -1,0 +1,5 @@
+question = "Suggest a day hike in Ticino with a mountain lake, between 4 and 6 hours, in September."
+today = 2026-08-20
+cantons = ["TI"]
+min_hours = 4
+max_hours = 6

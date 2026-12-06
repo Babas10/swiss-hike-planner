@@ -1,0 +1,8 @@
+question = "I'm staying in Grindelwald without a car and want a round hike of about 5 hours that brings me back to the village, in August. Mountain trails are fine."
+today = 2026-07-15
+near = "Grindelwald"
+near_km = 8
+min_hours = 3.5
+max_hours = 6.5
+loop = true
+max_trail = "mountain"

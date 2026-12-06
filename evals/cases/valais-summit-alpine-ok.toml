@@ -1,0 +1,6 @@
+question = "I'm an experienced hiker and want to stand on a summit above 3000 m in Valais in August, back the same day, at most 7 hours of walking. Alpine trails are fine."
+today = 2026-07-01
+cantons = ["VS"]
+max_hours = 7
+min_options = 2
+min_altitude_m = 3000

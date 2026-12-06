@@ -1,0 +1,5 @@
+# A request in French: the answer should still meet the constraints.
+question = "Je cherche une randonnée facile dans les vignes près de Genève ou Lausanne, moins de 3 heures, en octobre."
+today = 2026-09-25
+cantons = ["GE", "VD"]
+max_hours = 3

@@ -1,0 +1,5 @@
+# Named places with a typo; no official filter should hide the one stage that links them.
+question = "I would like to do a hike to see Lauterbrunen and Griesalp. I am fine hiking long distances. What would you suggest?"
+today = 2026-07-01
+min_options = 1
+includes = ["Lauterbrunnen", "Griesalp"]

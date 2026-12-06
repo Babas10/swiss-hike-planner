@@ -1,0 +1,7 @@
+question = "I want to do a hike in Graubunden with at least 1000m difference in height. The hike should not be longer than 6 hours and should be reachable from Zurich in 3 hours max. It's for next July."
+today = 2026-12-06
+cantons = ["GR"]
+min_ascent_m = 1000
+max_hours = 6
+travel_from = "Zürich HB"
+max_travel_hours = 3

@@ -1,0 +1,6 @@
+question = "A ridge walk in the Jura with good views, starting within 1h15 of Basel by train, 3 to 5 hours."
+today = 2026-09-01
+min_hours = 3
+max_hours = 5
+travel_from = "Basel SBB"
+max_travel_hours = 1.25
