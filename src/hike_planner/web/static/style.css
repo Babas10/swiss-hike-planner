@@ -114,6 +114,7 @@ select, input {
 .stats { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 0.82rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 .stats b { color: var(--text); font-weight: 600; }
 .why { font-size: 0.85rem; line-height: 1.35; }
+.tag { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 4px; font-size: 0.7rem; font-weight: 600; background: var(--soft); color: var(--muted); vertical-align: 2px; }
 .why:empty { display: none; }
 
 .card-body { padding: 0 12px 12px 50px; font-size: 0.86rem; }

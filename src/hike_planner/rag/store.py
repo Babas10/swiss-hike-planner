@@ -125,8 +125,35 @@ def search(
 
 
 def get_route(conn: psycopg.Connection, route_id: str) -> dict | None:
+    """An official stage, or a custom route built on the trail network (id 'custom-...')."""
+    if route_id.startswith(CUSTOM_PREFIX):
+        row = conn.execute("SELECT route FROM custom_routes WHERE id = %s", (route_id,)).fetchone()
+        return row["route"] if row else None
     return conn.execute(
         "SELECT id, title, canton, distance_km, ascent_m, descent_m, max_alt_m, hiking_time_min, "
         "start_lat, start_lon, end_lat, end_lon, card, source_url FROM routes WHERE id = %s",
         (route_id,),
     ).fetchone()
+
+
+CUSTOM_PREFIX = "custom-"
+
+
+def save_custom_route(conn: psycopg.Connection, route: dict, profile: list) -> None:
+    """Keep a computed route so the page can show it like an official stage."""
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS custom_routes ("
+        "id TEXT PRIMARY KEY, route JSONB NOT NULL, profile JSONB NOT NULL, "
+        "created_at TIMESTAMPTZ NOT NULL DEFAULT now())"
+    )
+    conn.execute(
+        "INSERT INTO custom_routes (id, route, profile) VALUES (%s, %s, %s) "
+        "ON CONFLICT (id) DO UPDATE SET route = EXCLUDED.route, profile = EXCLUDED.profile",
+        (route["id"], Jsonb(route), Jsonb(profile)),
+    )
+    conn.commit()
+
+
+def get_custom_profile(conn: psycopg.Connection, route_id: str) -> list | None:
+    row = conn.execute("SELECT profile FROM custom_routes WHERE id = %s", (route_id,)).fetchone()
+    return row["profile"] if row else None

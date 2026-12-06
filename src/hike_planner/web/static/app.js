@@ -106,6 +106,7 @@ async function streamEvents(url, body, onEvent) {
 function handleEvent(name, data) {
   if (name === "tool") {
     if (data.name === "search_routes") setStatus(`Searching routes: “${data.arguments.query}”`, true);
+    else if (data.name === "plan_custom_route") setStatus(`Routing on the trail network: ${data.arguments.places.join(" → ")}`, true);
     else if (data.name === "present_options") setStatus("Choosing the best options", true);
   } else if (name === "routes" && !state.picked) {
     // Search results: show them right away as candidates, without duplicates.
@@ -166,6 +167,7 @@ function renderCards() {
     li.classList.toggle("candidate", !state.picked);
     li.querySelector(".num").textContent = i + 1;
     li.querySelector(".card-title").textContent = route.title;
+    if (route.custom) li.querySelector(".card-title").insertAdjacentHTML("beforeend", ` <span class="tag">Custom route</span>`);
     li.querySelector(".stats").innerHTML = statsHtml(route);
     li.querySelector(".why").textContent = route.why || "";
     li.querySelector(".card-head").addEventListener("click", () => selectRoute(route.id));
@@ -240,7 +242,7 @@ function renderCardBody(body, d) {
     ${weather}
     <div class="actions">
       <button type="button" class="secondary" data-action="elevation">Elevation profile</button>
-      <a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route ↗</a>
+      ${d.source_url ? `<a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route ↗</a>` : `<span class="trip-note">Built on the marked trail network</span>`}
     </div>
     <h3>Getting there</h3>
     <form class="trip-form">

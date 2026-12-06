@@ -4,7 +4,7 @@
 
 POST /api/options        streams server-sent events while the agent works:
     tool     {"name", "arguments"}                    before each tool call
-    routes   {"routes": [...]}                        search results, shown as cards at once
+    routes   {"routes": [...]}                        search results or custom routes, shown at once
     options  {"origin", "day", "options": [...]}      the model's picks, with a reason each
     done     {"answer", "usage"}
     error    {"message"}
@@ -71,7 +71,7 @@ async def options(request: OptionsRequest) -> StreamingResponse:
 
     def on_result(name: str, output, is_error: bool) -> None:
         if not is_error and output.data is not None:
-            emit("routes" if name == "search_routes" else "options", output.data)
+            emit("options" if name == "present_options" else "routes", output.data)
 
     def work() -> None:
         # The agent and its tools are synchronous, so they run in a thread and

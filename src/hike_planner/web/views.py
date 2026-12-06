@@ -37,11 +37,15 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
     marker along the route.
     """
     route = _route(route_id)
-    points = geoadmin.profile_points(geoadmin.track(route_id))
-    profile = [
-        [round(d / 1000, 3), round(alt), *(round(c, 6) for c in geo.lv95_to_wgs84(e, n))]
-        for d, alt, e, n in points
-    ]
+    if route_id.startswith(store.CUSTOM_PREFIX):
+        with store.connect() as conn:
+            profile = store.get_custom_profile(conn, route_id)
+    else:
+        points = geoadmin.profile_points(geoadmin.track(route_id))
+        profile = [
+            [round(d / 1000, 3), round(alt), *(round(c, 6) for c in geo.lv95_to_wgs84(e, n))]
+            for d, alt, e, n in points
+        ]
     detail = route_summary(route) | {
         "highlights": highlights(route["card"]),
         "profile": profile,

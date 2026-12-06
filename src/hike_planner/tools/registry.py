@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, time
 
+from hike_planner.network import route as network
 from hike_planner.rag import search, store
 from hike_planner.tools import trains, weather
 
@@ -55,7 +56,7 @@ def route_summary(row: dict) -> dict:
         "id", "title", "canton", "distance_km", "ascent_m", "descent_m", "max_alt_m",
         "hiking_time_min", "start_lat", "start_lon", "end_lat", "end_lon", "source_url",
     )  # fmt: skip
-    return {key: row[key] for key in keys}
+    return {key: row[key] for key in keys} | {"custom": bool(row.get("custom"))}
 
 
 def _stop_name(lat: float, lon: float) -> str:
@@ -98,6 +99,24 @@ def search_routes(
         ]
         blocks.append("\n".join(lines))
     return ToolOutput("\n\n".join(blocks), {"routes": [route_summary(r) for r in rows]})
+
+
+def plan_custom_route(places: list[str], max_trail: str) -> ToolOutput:
+    try:
+        route = network.plan(places, max_trail)
+    except network.RouteError as exc:
+        raise ToolError(str(exc)) from exc
+    record, profile = network.to_record(route)
+    with store.connect() as conn:
+        store.save_custom_route(conn, record, profile)
+    text = "\n".join(
+        [
+            f"[{record['id']}] {route.summary()}",
+            f"  Start stop: {_stop_name(record['start_lat'], record['start_lon'])}",
+            f"  End stop: {_stop_name(record['end_lat'], record['end_lon'])}",
+        ]
+    )
+    return ToolOutput(text, {"routes": [route_summary(record)]})
 
 
 def get_forecast(route_id: str, day: str) -> str:
@@ -162,6 +181,7 @@ HANDLERS: dict[str, Callable[..., str | ToolOutput]] = {
     "search_routes": search_routes,
     "get_forecast": get_forecast,
     "find_connections": find_connections,
+    "plan_custom_route": plan_custom_route,
     "present_options": present_options,
 }
 
@@ -249,6 +269,39 @@ TOOLS = [
                 "arrive_by": {"type": "boolean"},
             },
             "required": ["origin", "destination", "day", "at", "arrive_by"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "plan_custom_route",
+        "description": (
+            "Build a custom hike on the marked Swiss trail network (about 65,000 km), through "
+            "the given places in order: the quickest walk between them. Use it when the hiker "
+            "names places that no official stage from search_routes connects, or wants a "
+            "specific itinerary. Add places in between (a pass, a hut, a village) to choose the "
+            "way, since the quickest path is often the valley. Returns a route id usable like "
+            "a search_routes id, with distance, climb, highest point, walking time without "
+            "breaks, the trail types used and the nearest stops."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "places": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Swiss place names in order: start, optional stops, end.",
+                },
+                "max_trail": {
+                    "type": "string",
+                    "enum": ["hiking", "mountain", "alpine"],
+                    "description": (
+                        "Hardest trail type allowed: hiking (yellow, easy), mountain "
+                        "(red-white, needs sure footing), alpine (blue-white, experts only)."
+                    ),
+                },
+            },
+            "required": ["places", "max_trail"],
             "additionalProperties": False,
         },
         "strict": True,

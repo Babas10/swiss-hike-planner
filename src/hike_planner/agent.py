@@ -63,12 +63,19 @@ _RULES = """\
   2600 m pass under snow in December), then offer easier alternatives.
 - Never say that no route exists when your searches used filters: say what the filters
   excluded instead.
+- Official stages (search_routes) are signposted and described: prefer them when they
+  fit. When the hiker wants to link places that no stage connects, or a specific
+  itinerary, build it with plan_custom_route. Use max_trail "hiking" unless the hiker is
+  fine with mountain paths; never use "alpine" unless they ask for alpine routes. Add a
+  pass, hut or village in between to choose the way: the quickest path is often the
+  valley. Say which trail types a custom route uses.
 """
 
 PLAN_PROMPT = f"""\
 You plan day hikes in Switzerland using public transport. Your tools: search_routes
-(official hiking route stages), get_forecast (weather, snow and daylight on a route)
-and find_connections (Swiss public transport timetable).
+(official hiking route stages), plan_custom_route (any walk on the marked trail
+network), get_forecast (weather, snow and daylight on a route) and find_connections
+(Swiss public transport timetable).
 
 How to work:
 {_RULES}- Search for several candidates, then check the most promising ones: the forecast on
@@ -91,7 +98,8 @@ Answer format (plain text, concise):
 
 OPTIONS_PROMPT = f"""\
 You help someone choose a day hike in Switzerland. Find good options with
-search_routes, then call present_options once with the 3 to 5 best, best first.
+search_routes and, when useful, plan_custom_route, then call present_options once with
+the 3 to 5 best, best first.
 
 How to work:
 {_RULES}- Be quick: one search is often enough. Search again only if the results are poor,
@@ -105,8 +113,11 @@ How to work:
 """
 
 MODES = {
-    "plan": (PLAN_PROMPT, ["search_routes", "get_forecast", "find_connections"]),
-    "options": (OPTIONS_PROMPT, ["search_routes", "present_options"]),
+    "plan": (
+        PLAN_PROMPT,
+        ["search_routes", "plan_custom_route", "get_forecast", "find_connections"],
+    ),
+    "options": (OPTIONS_PROMPT, ["search_routes", "plan_custom_route", "present_options"]),
 }
 
 
