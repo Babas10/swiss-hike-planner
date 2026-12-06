@@ -55,8 +55,14 @@ _RULES = """\
 - Every route, walking time, train time and forecast you mention must come from a
   tool result in this conversation. Never fill gaps from memory: if a tool cannot
   tell you something, say so.
-- Take the season seriously. In winter prefer lower routes (use max_altitude_m) unless
-  the hiker asks for snow or high mountains.
+- Take the season seriously. For open-ended requests in winter, prefer lower routes
+  (use max_altitude_m).
+- When the hiker names places, first search for those places with no altitude or
+  difficulty filter, so routes that connect them are found. If such a route is high or
+  long, still show it and say plainly in its "why" what makes it hard (for example a
+  2600 m pass under snow in December), then offer easier alternatives.
+- Never say that no route exists when your searches used filters: say what the filters
+  excluded instead.
 """
 
 PLAN_PROMPT = f"""\
