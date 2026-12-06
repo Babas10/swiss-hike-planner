@@ -1,12 +1,14 @@
-"""The tools Claude can call: JSON schemas plus the Python functions behind them.
+"""The tools the model can call: JSON schemas plus the Python functions behind them.
 
-Every tool returns short plain text. The agent never sees raw API responses,
-which keeps tokens low and makes it easy to check later what Claude was told.
+Every tool returns short plain text for the model. The model never sees raw API
+responses, which keeps tokens low and makes it easy to check what it was told.
+Some tools also return structured `data` for the web page (route cards).
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import dataclass
 from datetime import date, time
 
 from hike_planner.rag import search, store
@@ -14,24 +16,46 @@ from hike_planner.tools import trains, weather
 
 
 class ToolError(Exception):
-    """A problem Claude can fix (bad id, impossible date); returned with is_error."""
+    """A problem the model can fix (bad id, impossible date); returned with is_error."""
 
 
-def _hours_minutes(minutes: int) -> str:
+@dataclass
+class ToolOutput:
+    text: str  # what the model sees
+    data: dict | None = None  # what the web page gets
+
+
+def hours_minutes(minutes: int) -> str:
     return f"{minutes // 60}h{minutes % 60:02d}"
 
 
-def _highlights(card: str, max_line: int = 160) -> list[str]:
+def highlights(card: str, max_line: int = 160) -> list[str]:
     """The 'Along the way' lines and Wikipedia titles from a route card, shortened."""
     lines, section = [], None
     for line in card.splitlines():
         if line.startswith("## "):
             section = line[3:]
         elif line.startswith("- ") and section == "Along the way":
-            lines.append(line[2:][:max_line])
+            lines.append(_shorten(line[2:], max_line))
         elif line.startswith("- ") and section and section.startswith("Nearby"):
             lines.append("Wikipedia: " + line[2:].split(":", 1)[0])
     return lines
+
+
+def _shorten(text: str, max_len: int) -> str:
+    """Cut a comma-separated list at a name boundary, not in the middle of a name."""
+    if len(text) <= max_len:
+        return text
+    return text[: text.rfind(", ", 0, max_len)] + ", …"
+
+
+def route_summary(row: dict) -> dict:
+    """The fields a route card shows."""
+    keys = (
+        "id", "title", "canton", "distance_km", "ascent_m", "descent_m", "max_alt_m",
+        "hiking_time_min", "start_lat", "start_lon", "end_lat", "end_lon", "source_url",
+    )  # fmt: skip
+    return {key: row[key] for key in keys}
 
 
 def _stop_name(lat: float, lon: float) -> str:
@@ -47,7 +71,7 @@ def search_routes(
     max_altitude_m: int | None = None,
     cantons: list[str] | None = None,
     limit: int = 5,
-) -> str:
+) -> ToolOutput:
     filters = store.Filters(
         max_hiking_time_min=round(max_hours * 60) if max_hours else None,
         min_hiking_time_min=round(min_hours * 60) if min_hours else None,
@@ -55,34 +79,29 @@ def search_routes(
         max_altitude_m=max_altitude_m,
         cantons=cantons,
     )
-    rows = search.search_routes(query, filters, min(limit, 8))
+    rows = search.search_routes(query, filters, max(1, min(limit or 5, 8)))
     if not rows:
-        return "No route matches these filters. Try relaxing them."
+        return ToolOutput("No route matches these filters. Try relaxing them.", {"routes": []})
     blocks = []
     for r in rows:
-        blocks.append(
-            "\n".join(
-                [
-                    f"[{r['id']}] {r['title']} (canton {r['canton'] or 'n/a'})",
-                    (
-                        f"  {r['distance_km']} km, +{r['ascent_m']} m / -{r['descent_m']} m, "
-                        f"highest point {r['max_alt_m']} m, "
-                        f"walking time about {_hours_minutes(r['hiking_time_min'])} without breaks"
-                    ),
-                    f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
-                    f"  End stop: {_stop_name(r['end_lat'], r['end_lon'])}",
-                    *(f"  {h}" for h in _highlights(r["card"])),
-                ]
-            )
+        stats = (
+            f"  {r['distance_km']} km, +{r['ascent_m']} m / -{r['descent_m']} m, "
+            f"highest point {r['max_alt_m']} m, "
+            f"walking time about {hours_minutes(r['hiking_time_min'])} without breaks"
         )
-    return "\n\n".join(blocks)
+        lines = [
+            f"[{r['id']}] {r['title']} (canton {r['canton'] or 'n/a'})",
+            stats,
+            f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
+            f"  End stop: {_stop_name(r['end_lat'], r['end_lon'])}",
+            *(f"  {h}" for h in highlights(r["card"])),
+        ]
+        blocks.append("\n".join(lines))
+    return ToolOutput("\n\n".join(blocks), {"routes": [route_summary(r) for r in rows]})
 
 
 def get_forecast(route_id: str, day: str) -> str:
-    with store.connect() as conn:
-        route = store.get_route(conn, route_id)
-    if route is None:
-        raise ToolError(f"Unknown route id {route_id!r}; use an id from search_routes.")
+    route = _route(route_id)
     try:
         forecast = weather.forecast(
             route["start_lat"], route["start_lon"], _date(day), elevation_m=route["max_alt_m"]
@@ -103,6 +122,28 @@ def find_connections(
     return "\n".join(c.summary() for c in connections)
 
 
+def present_options(origin: str | None, day: str | None, options: list[dict]) -> ToolOutput:
+    if not options:
+        raise ToolError("Give at least one option.")
+    if day is not None:
+        _date(day)
+    shown = []
+    for option in options:
+        shown.append(route_summary(_route(option["route_id"])) | {"why": option["why"]})
+    return ToolOutput(
+        f"{len(shown)} options are now shown to the hiker as cards.",
+        {"origin": origin, "day": day, "options": shown},
+    )
+
+
+def _route(route_id: str) -> dict:
+    with store.connect() as conn:
+        route = store.get_route(conn, route_id)
+    if route is None:
+        raise ToolError(f"Unknown route id {route_id!r}; use an id from search_routes.")
+    return route
+
+
 def _date(value: str) -> date:
     try:
         return date.fromisoformat(value)
@@ -117,14 +158,16 @@ def _time(value: str) -> time:
         raise ToolError(f"Times must look like 08:30, got {value!r}.") from exc
 
 
-HANDLERS: dict[str, Callable[..., str]] = {
+HANDLERS: dict[str, Callable[..., str | ToolOutput]] = {
     "search_routes": search_routes,
     "get_forecast": get_forecast,
     "find_connections": find_connections,
+    "present_options": present_options,
 }
 
 _NULLABLE_NUMBER = {"type": ["number", "null"]}
 _NULLABLE_INT = {"type": ["integer", "null"]}
+_DAY = {"type": "string", "description": "Date as YYYY-MM-DD."}
 
 TOOLS = [
     {
@@ -181,7 +224,7 @@ TOOLS = [
             "type": "object",
             "properties": {
                 "route_id": {"type": "string", "description": "Route id from search_routes."},
-                "day": {"type": "string", "description": "Date as YYYY-MM-DD."},
+                "day": _DAY,
             },
             "required": ["route_id", "day"],
             "additionalProperties": False,
@@ -201,7 +244,7 @@ TOOLS = [
             "properties": {
                 "origin": {"type": "string"},
                 "destination": {"type": "string"},
-                "day": {"type": "string", "description": "Date as YYYY-MM-DD."},
+                "day": _DAY,
                 "at": {"type": "string", "description": "Time as HH:MM."},
                 "arrive_by": {"type": "boolean"},
             },
@@ -210,17 +253,61 @@ TOOLS = [
         },
         "strict": True,
     },
+    {
+        "name": "present_options",
+        "description": (
+            "Show your chosen hike options to the hiker as cards, best first. Call it once, "
+            "after searching. Only use route ids returned by search_routes."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "origin": {
+                    "type": ["string", "null"],
+                    "description": "Where the hiker starts from, e.g. 'Zürich HB', if stated.",
+                },
+                "day": {
+                    "type": ["string", "null"],
+                    "description": "The hike date as YYYY-MM-DD, if stated or implied.",
+                },
+                "options": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "route_id": {"type": "string"},
+                            "why": {
+                                "type": "string",
+                                "description": "One short sentence on why this route fits.",
+                            },
+                        },
+                        "required": ["route_id", "why"],
+                        "additionalProperties": False,
+                    },
+                },
+            },
+            "required": ["origin", "day", "options"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
 ]
 
 
-def run_tool(name: str, arguments: dict) -> tuple[str, bool]:
-    """Run a tool; returns (text for Claude, is_error)."""
+def tools(names: list[str]) -> list[dict]:
+    """Tool definitions in Anthropic format, in a fixed order (keeps prompt caching stable)."""
+    return [t for t in TOOLS if t["name"] in names]
+
+
+def run_tool(name: str, arguments: dict) -> tuple[ToolOutput, bool]:
+    """Run a tool; returns (output, is_error)."""
     handler = HANDLERS.get(name)
     if handler is None:
-        return f"Unknown tool {name!r}.", True
+        return ToolOutput(f"Unknown tool {name!r}."), True
     try:
-        return handler(**arguments), False
+        result = handler(**arguments)
+        return (result if isinstance(result, ToolOutput) else ToolOutput(result)), False
     except ToolError as exc:
-        return str(exc), True
-    except Exception as exc:  # noqa: BLE001 - surface any failure to Claude instead of crashing
-        return f"The {name} tool failed: {type(exc).__name__}: {exc}", True
+        return ToolOutput(str(exc)), True
+    except Exception as exc:  # noqa: BLE001 - surface any failure to the model instead of crashing
+        return ToolOutput(f"The {name} tool failed: {type(exc).__name__}: {exc}"), True

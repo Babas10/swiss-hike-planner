@@ -6,6 +6,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 from hike_planner import agent
+from hike_planner.tools.registry import ToolOutput
 
 
 def usage(inp=100, out=50, cached=0):
@@ -46,8 +47,10 @@ def fake_tools(monkeypatch):
     def run_tool(name, args):
         calls.append((name, args))
         if name == "get_forecast":
-            return "No forecast for that day.", True
-        return f"result of {name}", False
+            return ToolOutput("No forecast for that day."), True
+        if name == "present_options":
+            return ToolOutput("Shown.", {"route": {"id": args["route_id"]}}), False
+        return ToolOutput(f"result of {name}"), False
 
     monkeypatch.setattr(agent, "run_tool", run_tool)
     return calls
@@ -106,3 +109,108 @@ def test_refusal_is_reported(fake_tools):
     run = agent.plan("Hike?", client=client)
     assert run.stop_reason == "refusal"
     assert run.answer == "The request was declined."
+
+
+def test_tool_data_is_kept_for_the_web_page(fake_tools):
+    seen = []
+    client = FakeClient(
+        [
+            NS(
+                stop_reason="tool_use",
+                usage=usage(),
+                content=[tool_use("t1", "present_options", {"route_id": "84.07"})],
+            ),
+            NS(stop_reason="end_turn", usage=usage(), content=[text("Enjoy.")]),
+        ]
+    )
+    run = agent.plan(
+        "Hike?", mode="options", client=client, on_tool=lambda name, args: seen.append(name)
+    )
+    assert run.outputs["present_options"] == {"route": {"id": "84.07"}}
+    assert run.tool_calls[0].result == "Shown."  # the model only sees the short text
+    assert seen == ["present_options"]
+    # Options mode only offers the search and present tools.
+    assert [t["name"] for t in client.requests[0]["tools"]] == ["search_routes", "present_options"]
+
+
+def test_claude_cost_uses_the_price_table(fake_tools):
+    client = FakeClient([NS(stop_reason="end_turn", usage=usage(1000, 1000), content=[text("ok")])])
+    run = agent.plan("Hike?", model="claude-opus-5-5", client=client)
+    assert run.cost_usd == pytest.approx((1000 * 4 + 1000 * 20) / 1e6)
+
+
+# ---------------------------------------------------------------- OpenRouter
+
+
+def openrouter_reply(content=None, tool_calls=None, cost=0.0001, finish="stop"):
+    return {
+        "choices": [
+            {
+                "finish_reason": finish,
+                "message": {"role": "assistant", "content": content, "tool_calls": tool_calls},
+            }
+        ],
+        "usage": {
+            "prompt_tokens": 1000,
+            "completion_tokens": 100,
+            "cost": cost,
+            "prompt_tokens_details": {"cached_tokens": 400},
+        },
+    }
+
+
+def call(id_, name, arguments):
+    return {"id": id_, "type": "function", "function": {"name": name, "arguments": arguments}}
+
+
+@pytest.fixture
+def openrouter(monkeypatch):
+    """Replays scripted OpenRouter responses and records the payloads sent."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    sent, replies = [], []
+
+    def fake_request(http, payload):
+        sent.append({**payload, "messages": list(payload["messages"])})
+        return replies.pop(0)
+
+    monkeypatch.setattr(agent, "_openrouter_request", fake_request)
+    return sent, replies
+
+
+def test_openrouter_loop_runs_tools_and_reports_cost(fake_tools, openrouter):
+    sent, replies = openrouter
+    replies += [
+        openrouter_reply(
+            tool_calls=[
+                call("c1", "search_routes", '{"query": "lake"}'),
+                call("c2", "search_routes", "{not json"),
+            ],
+            finish="tool_calls",
+        ),
+        openrouter_reply(content="Take route 1.04."),
+    ]
+    run = agent.plan("A lake hike", model="deepseek/deepseek-v4.1-flash-1017")
+
+    assert run.answer == "Take route 1.04."
+    assert [c.name for c in run.tool_calls] == ["search_routes"]  # the bad JSON never runs
+    assert run.cost_usd == pytest.approx(0.0002)
+    assert (run.input_tokens, run.cache_read_tokens, run.output_tokens) == (1200, 800, 200)
+
+    first = sent[0]
+    assert first["messages"][0]["role"] == "system"
+    assert {t["function"]["name"] for t in first["tools"]} == {
+        "search_routes", "get_forecast", "find_connections",
+    }  # fmt: skip
+    tool_messages = [m for m in sent[1]["messages"] if m["role"] == "tool"]
+    assert tool_messages[0] == {
+        "role": "tool",
+        "tool_call_id": "c1",
+        "content": "result of search_routes",
+    }
+    assert tool_messages[1]["content"].startswith("Error: Arguments were not valid JSON")
+
+
+def test_openrouter_needs_a_key(monkeypatch):
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
+        agent.plan("Hike?", model="deepseek/deepseek-v4.1-flash-1017")

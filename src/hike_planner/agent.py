@@ -1,46 +1,76 @@
-"""The hike planner agent: Claude with three tools, in a small hand-written loop.
+"""The hike planner agent: a model with tools, in a small hand-written loop.
 
     hike-plan "Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"
-    hike-plan --trace "..."      # also print every tool call and the token usage
+    hike-plan --trace "..."                                    # show tool calls and cost
+    hike-plan --model deepseek/deepseek-v4.1-flash-1017 "..."  # any model on OpenRouter
 
-The loop is written out (rather than using the SDK's tool runner) so every tool
-call, result and token count is recorded in an `AgentRun`, which the evaluation
-suite reads.
+Two modes:
+    plan     the whole trip: route, weather, trains out and back (CLI, evaluations)
+    options  3-5 route options as cards, fast (the web page; transport is looked up later)
+
+Claude models run on the Anthropic API. Model ids with a slash ("vendor/model") run on
+OpenRouter, so cheaper or open-weight models can be compared on the same tools.
+The loop is written out so every tool call, result, token count and cost is
+recorded in an `AgentRun`.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import date
 
 import anthropic
+import httpx
 
-from hike_planner.tools.registry import TOOLS, run_tool
+from hike_planner.tools.registry import ToolOutput, run_tool, tools
 
-MODEL = "claude-opus-5-5"
+DEFAULT_MODEL = "claude-opus-5-5"
 MAX_TURNS = 15
+OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
-SYSTEM_PROMPT = """\
-You plan day hikes in Switzerland using public transport. You have three tools:
-search_routes (official hiking route stages), get_forecast (weather, snow and daylight
-on a route) and find_connections (Swiss public transport timetable).
+# Models offered in the web page. Prices in USD per million tokens, checked 2026-12-06
+# (platform.claude.com/docs/en/about-claude/pricing and openrouter.ai/api/v1/models).
+MODELS = {
+    "claude-opus-5-5": "Claude Opus 5.5",
+    "claude-sonnet-5-5": "Claude Sonnet 5.5",
+    "claude-haiku-5-5": "Claude Haiku 5.5",
+    "deepseek/deepseek-v4.1-flash-1017": "DeepSeek V4.1 Flash",
+    "google/gemini-4-carbon": "Gemini 4 Carbon",
+}
+# Claude: (input, 5-minute cache write, cache read, output). OpenRouter reports its own cost.
+CLAUDE_PRICES = {
+    "claude-opus-5-5": (4.00, 5.00, 0.20, 20.00),
+    "claude-sonnet-5-5": (2.00, 2.50, 0.10, 10.00),
+    "claude-haiku-5-5": (0.10, 0.125, 0.01, 0.50),
+}
 
-How to work:
+_RULES = """\
 - Every route, walking time, train time and forecast you mention must come from a
   tool result in this conversation. Never fill gaps from memory: if a tool cannot
   tell you something, say so.
-- Search for several candidates, then check the most promising ones: the forecast on
+- Take the season seriously. In winter prefer lower routes (use max_altitude_m) unless
+  the hiker asks for snow or high mountains.
+"""
+
+PLAN_PROMPT = f"""\
+You plan day hikes in Switzerland using public transport. Your tools: search_routes
+(official hiking route stages), get_forecast (weather, snow and daylight on a route)
+and find_connections (Swiss public transport timetable).
+
+How to work:
+{_RULES}- Search for several candidates, then check the most promising ones: the forecast on
   the day, the connection to the start stop, and the connection back from the end
   stop. Drop candidates that break a constraint and check the next one.
 - Walking times are estimates without breaks. Add about 15 minutes per 2 hours of
   walking for breaks when you check whether a plan fits a deadline or daylight.
-- Take the season seriously. If there is snow on the ground or the freezing level is
-  below the route's highest point, prefer lower routes, or say clearly that the route
-  is a winter hike that needs suitable equipment.
+- If there is snow on the ground or the freezing level is below the route's highest
+  point, prefer lower routes, or say clearly that the route needs winter equipment.
 - If nothing fits all constraints, say which constraint cannot be met and offer the
   closest alternative.
 
@@ -51,6 +81,26 @@ Answer format (plain text, concise):
 3. Weather and conditions on the day.
 4. Caveats, if any.
 """
+
+OPTIONS_PROMPT = f"""\
+You help someone choose a day hike in Switzerland. Find good options with
+search_routes, then call present_options once with the 3 to 5 best, best first.
+
+How to work:
+{_RULES}- Be quick: one search is often enough. Search again only if the results are poor,
+  for example with other wording or relaxed filters.
+- Prefer variety: different places or styles rather than five stages of one trail.
+- In present_options, also give where the hiker starts from and the date, if the
+  request says or implies them (resolve "Saturday" from today's date); otherwise null.
+- After present_options, reply with one short sentence. No lists: the cards already
+  show the details, and the page lets the hiker check the weather, the elevation
+  profile and the trains for each option, so don't say you couldn't check those.
+"""
+
+MODES = {
+    "plan": (PLAN_PROMPT, ["search_routes", "get_forecast", "find_connections"]),
+    "options": (OPTIONS_PROMPT, ["search_routes", "present_options"]),
+}
 
 
 @dataclass
@@ -65,41 +115,98 @@ class ToolCall:
 @dataclass
 class AgentRun:
     question: str
+    model: str
+    mode: str
     answer: str = ""
     stop_reason: str = ""
     tool_calls: list[ToolCall] = field(default_factory=list)
-    input_tokens: int = 0
+    input_tokens: int = 0  # uncached input
     output_tokens: int = 0
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
+    cost_usd: float = 0.0
     seconds: float = 0.0
+    outputs: dict[str, dict] = field(default_factory=dict)  # tool name -> last data for the page
+
+
+ToolHook = Callable[[str, dict], None]
+ResultHook = Callable[[str, ToolOutput, bool], None]
+Execute = Callable[[str, dict], tuple[ToolOutput, bool]]
 
 
 def plan(
     question: str,
     *,
+    mode: str = "plan",
+    model: str = DEFAULT_MODEL,
     today: date | None = None,
     effort: str = "medium",
     client: anthropic.Anthropic | None = None,
+    on_tool: ToolHook | None = None,
+    on_result: ResultHook | None = None,
 ) -> AgentRun:
-    """Run the agent on one request and return the answer with a full trace."""
-    client = client or anthropic.Anthropic()
-    today = today or date.today()
-    run = AgentRun(question)
-    started = time.monotonic()
+    """Run the agent on one request and return the answer with a full trace.
 
+    `on_tool(name, arguments)` is called before each tool runs and
+    `on_result(name, output, is_error)` after, to show progress.
+    """
+    today = today or date.today()
+    run = AgentRun(question, model, mode)
+    started = time.monotonic()
+    system, tool_names = MODES[mode]
     # Today's date goes in the user turn, not the system prompt, so the system prompt
     # and tool definitions stay byte-identical across requests and can be cached.
-    messages: list[dict] = [
-        {"role": "user", "content": f"Today is {today:%A %d %B %Y}.\n\n{question}"}
-    ]
+    user = f"Today is {today:%A %d %B %Y}.\n\n{question}"
 
+    def execute(name: str, arguments: dict) -> tuple[ToolOutput, bool]:
+        if on_tool:
+            on_tool(name, arguments)
+        t0 = time.monotonic()
+        output, is_error = run_tool(name, arguments)
+        seconds = time.monotonic() - t0
+        run.tool_calls.append(ToolCall(name, arguments, output.text, is_error, seconds))
+        if output.data is not None:
+            run.outputs[name] = output.data
+        if on_result:
+            on_result(name, output, is_error)
+        return output, is_error
+
+    if "/" in model:
+        _openrouter_loop(run, system, tools(tool_names), user, effort, execute)
+    else:
+        _anthropic_loop(run, system, tools(tool_names), user, effort, execute, client)
+
+    if run.stop_reason == "refusal":
+        run.answer = run.answer or "The request was declined."
+    elif run.stop_reason in ("max_tokens", "length"):
+        run.answer += "\n\n[Answer cut off: the response hit the token limit.]"
+    elif run.stop_reason == "max_turns":
+        run.answer += "\n\n[Stopped after too many tool calls without a final answer.]"
+    run.seconds = time.monotonic() - started
+    return run
+
+
+# ---------------------------------------------------------------- Anthropic
+
+
+def _anthropic_loop(
+    run: AgentRun,
+    system: str,
+    tool_defs: list[dict],
+    user: str,
+    effort: str,
+    execute: Execute,
+    client: anthropic.Anthropic | None,
+) -> None:
+    client = client or anthropic.Anthropic()
+    messages: list[dict] = [{"role": "user", "content": user}]
+    response = None
     for _ in range(MAX_TURNS):
         response = client.beta.messages.create(
-            model=MODEL,
+            model=run.model,
             max_tokens=16000,
-            system=SYSTEM_PROMPT,
-            tools=TOOLS,
+            system=system,
+            tools=tool_defs,
             messages=messages,
             output_config={"effort": effort},
             cache_control={"type": "ephemeral"},
@@ -107,7 +214,7 @@ def plan(
             betas=["server-side-fallback-2026-07-01"],
             fallbacks="default",
         )
-        _add_usage(run, response.usage)
+        _add_claude_usage(run, response.usage)
         run.stop_reason = response.stop_reason or ""
         # Append the full content, thinking blocks included, never an edited copy.
         messages.append({"role": "assistant", "content": response.content})
@@ -119,42 +226,125 @@ def plan(
 
         results = []
         for block in response.content:
-            if block.type != "tool_use":
-                continue
-            t0 = time.monotonic()
-            text, is_error = run_tool(block.name, block.input)
-            run.tool_calls.append(
-                ToolCall(block.name, block.input, text, is_error, time.monotonic() - t0)
-            )
-            results.append(
-                {
-                    "type": "tool_result",
-                    "tool_use_id": block.id,
-                    "content": text,
-                    "is_error": is_error,
-                }
-            )
+            if block.type == "tool_use":
+                output, is_error = execute(block.name, block.input)
+                results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": block.id,
+                        "content": output.text,
+                        "is_error": is_error,
+                    }
+                )
         # All results of one turn go back in a single message.
         messages.append({"role": "user", "content": results})
     else:
         run.stop_reason = "max_turns"
-
-    run.answer = "\n".join(b.text for b in response.content if b.type == "text").strip()
-    if run.stop_reason == "refusal":
-        run.answer = run.answer or "The request was declined."
-    elif run.stop_reason == "max_tokens":
-        run.answer += "\n\n[Answer cut off: the response hit the token limit.]"
-    elif run.stop_reason == "max_turns":
-        run.answer += "\n\n[Stopped after too many tool calls without a final answer.]"
-    run.seconds = time.monotonic() - started
-    return run
+    if response is not None:
+        run.answer = "\n".join(b.text for b in response.content if b.type == "text").strip()
 
 
-def _add_usage(run: AgentRun, usage) -> None:
-    run.input_tokens += usage.input_tokens or 0
-    run.output_tokens += usage.output_tokens or 0
-    run.cache_read_tokens += getattr(usage, "cache_read_input_tokens", 0) or 0
-    run.cache_write_tokens += getattr(usage, "cache_creation_input_tokens", 0) or 0
+def _add_claude_usage(run: AgentRun, usage) -> None:
+    fresh = usage.input_tokens or 0
+    out = usage.output_tokens or 0
+    read = getattr(usage, "cache_read_input_tokens", 0) or 0
+    write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+    run.input_tokens += fresh
+    run.output_tokens += out
+    run.cache_read_tokens += read
+    run.cache_write_tokens += write
+    price_in, price_write, price_read, price_out = CLAUDE_PRICES.get(run.model, (0, 0, 0, 0))
+    run.cost_usd += (
+        fresh * price_in + write * price_write + read * price_read + out * price_out
+    ) / 1e6
+
+
+# ---------------------------------------------------------------- OpenRouter
+
+
+def _openrouter_loop(
+    run: AgentRun, system: str, tool_defs: list[dict], user: str, effort: str, execute: Execute
+) -> None:
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if not key:
+        raise RuntimeError("Set OPENROUTER_API_KEY in .env to use non-Claude models.")
+    functions = [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": t["description"],
+                "parameters": t["input_schema"],
+            },
+        }
+        for t in tool_defs
+    ]
+    messages: list[dict] = [
+        {"role": "system", "content": system},
+        {"role": "user", "content": user},
+    ]
+    message: dict = {}
+    headers = {"Authorization": f"Bearer {key}", "X-Title": "swiss-hike-planner"}
+    with httpx.Client(timeout=180, headers=headers) as http:
+        for _ in range(MAX_TURNS):
+            body = _openrouter_request(
+                http,
+                {
+                    "model": run.model,
+                    "max_tokens": 16000,
+                    "messages": messages,
+                    "tools": functions,
+                    "reasoning": {"effort": effort},
+                    "usage": {"include": True},  # adds the real cost to the response
+                },
+            )
+            _add_openrouter_usage(run, body.get("usage") or {})
+            choice = body["choices"][0]
+            message = choice["message"]
+            run.stop_reason = choice.get("finish_reason") or ""
+            # Keep the whole message (reasoning details included) for the next turn.
+            messages.append(message)
+            calls = message.get("tool_calls") or []
+            if not calls:
+                break
+            for call in calls:
+                try:
+                    arguments = json.loads(call["function"].get("arguments") or "{}")
+                except json.JSONDecodeError:
+                    text, is_error = "Arguments were not valid JSON; try again.", True
+                else:
+                    output, is_error = execute(call["function"]["name"], arguments)
+                    text = output.text
+                content = f"Error: {text}" if is_error else text
+                messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+        else:
+            run.stop_reason = "max_turns"
+    run.answer = (message.get("content") or "").strip()
+
+
+def _openrouter_request(http: httpx.Client, payload: dict) -> dict:
+    for attempt in range(4):
+        response = http.post(OPENROUTER_URL, json=payload)
+        if response.status_code in (429, 502, 503) and attempt < 3:
+            time.sleep(2 * 2**attempt)
+            continue
+        response.raise_for_status()
+        body = response.json()
+        if "error" in body:
+            raise RuntimeError(f"OpenRouter error: {body['error']}")
+        return body
+    raise AssertionError("unreachable")
+
+
+def _add_openrouter_usage(run: AgentRun, usage: dict) -> None:
+    cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
+    run.input_tokens += (usage.get("prompt_tokens") or 0) - cached
+    run.cache_read_tokens += cached
+    run.output_tokens += usage.get("completion_tokens") or 0
+    run.cost_usd += usage.get("cost") or 0.0
+
+
+# ---------------------------------------------------------------- CLI
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -162,23 +352,24 @@ def main(argv: list[str] | None = None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     parser.add_argument("question")
-    parser.add_argument("--trace", action="store_true", help="print tool calls and token usage")
+    parser.add_argument("--mode", default="plan", choices=sorted(MODES))
+    parser.add_argument("--model", default=DEFAULT_MODEL, help="Claude id or OpenRouter id")
     parser.add_argument("--effort", default="medium", choices=["low", "medium", "high", "xhigh"])
+    parser.add_argument("--trace", action="store_true", help="print tool calls and cost")
     args = parser.parse_args(argv)
 
-    run = plan(args.question, effort=args.effort)
+    run = plan(args.question, mode=args.mode, model=args.model, effort=args.effort)
     if args.trace:
         for i, call in enumerate(run.tool_calls, 1):
             flag = " (error)" if call.is_error else ""
-            print(
-                f"--- tool {i}: {call.name}{flag} {json.dumps(call.arguments, ensure_ascii=False)}"
-            )
+            arguments = json.dumps(call.arguments, ensure_ascii=False)
+            print(f"--- tool {i}: {call.name}{flag} {arguments}")
             print(call.result, "\n")
         print(
-            f"--- {len(run.tool_calls)} tool calls, {run.seconds:.0f} s, "
+            f"--- {run.model}: {len(run.tool_calls)} tool calls, {run.seconds:.0f} s, "
             f"tokens: {run.input_tokens} in (+{run.cache_read_tokens} cached, "
             f"{run.cache_write_tokens} written to cache), {run.output_tokens} out, "
-            f"stop: {run.stop_reason}\n"
+            f"${run.cost_usd:.4f}, stop: {run.stop_reason}\n"
         )
     print(run.answer)
     return 0
