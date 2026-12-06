@@ -15,6 +15,7 @@ tool use and evaluation.
 ```
 question ──▶ Claude (agent loop)
                ├── search_routes     ──▶ route index (pgvector + Voyage embeddings)
+               ├── plan_custom_route ──▶ trail network (PostGIS + pgRouting)
                ├── get_forecast      ──▶ Open-Meteo: weather, snow, sunrise / sunset
                ├── find_connections  ──▶ transport.opendata.ch
                └── present_options   ──▶ route cards in the web page
@@ -67,6 +68,30 @@ Distance 22.3 km, 1572 m up, 1885 m down, between 647 m and 2261 m altitude. Est
 - Richetlipass: Der Richetlipass (2261 m ü. M.) ist ein hoher Gebirgspass der Glarner Alpen ...
 ```
 
+## The trail network
+
+Official stages cover a fraction of the marked paths. For anything else, the agent builds a
+custom route on the full network: the swissTLM3D hiking trails from swisstopo, about
+409,000 segments and 67,000 km, loaded into PostGIS by `hike-network` in under 20 seconds.
+
+- Every junction becomes a graph node; segments that share an end point connect.
+  One connected network holds 99.98 % of the junctions.
+- Each segment's walking time is computed in both directions from its own 3D points
+  (Tobler's hiking function), so climbing costs more than descending.
+- Place names go through swisstopo's place search (typos are fine, unknown names are
+  rejected rather than guessed), snap to the nearest allowed trail, and are joined with
+  `pgr_dijkstra` on walking time, using only the trail types the hiker accepts:
+  hiking (yellow), mountain (red-white) or alpine (blue-white).
+
+Checked against official stages:
+
+| | Distance | Climb | Highest point | Walking time |
+|---|---|---|---|---|
+| Via Alpina 1.12, Lauterbrunnen - Griesalp (official) | 20.5 km | +1937 m | 2613 m | 7h08 |
+| `hike-route Lauterbrunnen Griesalp` | 22.4 km | +2026 m | 2612 m | 7h08 |
+| Via Alpina 1.11, Grindelwald - Lauterbrunnen (official) | 19.0 km | +1155 m | 2062 m | 5h13 |
+| `hike-route Grindelwald "Kleine Scheidegg" Lauterbrunnen` | 18.9 km | +1165 m | 2062 m | 5h12 |
+
 ## Evaluation
 
 Each case in `evals/cases/` is a request with constraints that can be verified without a human,
@@ -80,6 +105,7 @@ forecast in the region*. Each run records:
 ## Roadmap
 
 - [x] Trail data ingestion
+- [x] Custom routes on the full trail network (pgRouting)
 - [x] Semantic search over the index
 - [x] Train connection tool
 - [x] Weather and daylight tools
@@ -97,7 +123,8 @@ forecast in the region*. Each run records:
 - Train connections: [transport.opendata.ch](https://transport.opendata.ch)
 - Weather, snow and daylight: [Open-Meteo](https://open-meteo.com), CC BY 4.0
 - Map tiles and hiking trail network: © [swisstopo](https://www.swisstopo.admin.ch), via
-  wmts.geo.admin.ch
+  wmts.geo.admin.ch and data.geo.admin.ch (swissTLM3D Wanderwege); place search via
+  api3.geo.admin.ch
 
 Downloaded data stays local (`data/` is git-ignored) and each source's terms of use apply to it.
 Route descriptions from SwitzerlandMobility are copyrighted and are not used.
@@ -111,9 +138,11 @@ Needs Python 3.12+, Podman or Docker, and API keys for Anthropic and
 python3 -m venv .venv && source .venv/bin/activate
 pip install -e ".[dev]"
 cp .env.example .env               # add VOYAGE_API_KEY, OPENROUTER_API_KEY, ANTHROPIC_API_KEY
-podman compose up -d               # Postgres + pgvector (or: docker compose up -d)
+podman compose up -d --build       # Postgres + pgvector, PostGIS, pgRouting (or: docker compose)
 
 hike-ingest --limit 20             # a quick sample; drop --limit for all stages
+hike-network                       # the trail network for custom routes (190 MB download)
+hike-route Lauterbrunnen Mürren Griesalp
 hike-search "lake view, easy walk" --max-hours 4
 hike-plan --trace "Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"
 hike-plan --model claude-opus-5-5 "..."   # default: DeepSeek V4.1 Flash via OpenRouter
