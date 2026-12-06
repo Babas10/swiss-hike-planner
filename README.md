@@ -14,17 +14,24 @@ tool use and evaluation.
 
 ```
 question ──▶ Claude (agent loop)
-               ├── search_trails     ──▶ trail index (RAG over DE/FR/IT descriptions)
-               ├── get_connections   ──▶ transport.opendata.ch
-               ├── get_forecast      ──▶ weather forecast
-               └── check_daylight    ──▶ sunrise / sunset
-             ◀── plan: trail, trains, weather, reasoning
+               ├── search_routes     ──▶ route index (pgvector + Voyage embeddings)
+               ├── get_forecast      ──▶ Open-Meteo: weather, snow, sunrise / sunset
+               ├── find_connections  ──▶ transport.opendata.ch
+               └── present_options   ──▶ route cards in the web page
+             ◀── plan: route, timetable, weather, caveats
 ```
 
 | Part | What it does |
 |---|---|
 | `src/hike_planner/rag/` | Builds a text card per official route stage, embeds it, and searches the cards |
-| `src/hike_planner/tools/` | Tools the agent can call: trail search, trains, weather, daylight |
+| `src/hike_planner/tools/` | Tools the agent can call: route search, weather, trains, options for the page |
+| `src/hike_planner/agent.py` | The agent loop for Claude (Anthropic API) and other models (OpenRouter), with a full trace of tool calls, tokens and cost |
+| `src/hike_planner/web/` | Web page: prompt, route cards, swisstopo map, elevation profile, weather, trains |
+
+The web page splits the work: the agent only finds and ranks routes (one or two tool
+calls, about 12 s). Everything the hiker then clicks (the route on the map, its elevation
+profile, the weather, trains there and back) comes straight from the open-data APIs,
+with no model call.
 | `evals/` | Test requests with constraints that are checked automatically |
 
 ## The route index
@@ -77,6 +84,8 @@ forecast in the region*. Each run records:
 - [x] Train connection tool
 - [x] Weather and daylight tools
 - [x] Agent loop
+- [x] Web page with swisstopo map, elevation profile, weather and trains
+- [x] Other models through OpenRouter (DeepSeek, Gemini, ...)
 - [ ] Evaluation suite and results table
 - [ ] Optional: expose the tools as an MCP server
 
@@ -87,6 +96,8 @@ forecast in the region*. Each run records:
 - Article extracts: [Wikipedia](https://www.wikipedia.org), CC BY-SA 4.0
 - Train connections: [transport.opendata.ch](https://transport.opendata.ch)
 - Weather, snow and daylight: [Open-Meteo](https://open-meteo.com), CC BY 4.0
+- Map tiles and hiking trail network: © [swisstopo](https://www.swisstopo.admin.ch), via
+  wmts.geo.admin.ch
 
 Downloaded data stays local (`data/` is git-ignored) and each source's terms of use apply to it.
 Route descriptions from SwitzerlandMobility are copyrighted and are not used.
@@ -105,7 +116,11 @@ podman compose up -d               # Postgres + pgvector (or: docker compose up 
 hike-ingest --limit 20             # a quick sample; drop --limit for all stages
 hike-search "lake view, easy walk" --max-hours 4
 hike-plan --trace "Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"
+hike-plan --model deepseek/deepseek-v4.1-flash-1017 "..."   # needs OPENROUTER_API_KEY
+hike-web                           # http://127.0.0.1:8000
 ```
+
+Open http://127.0.0.1:8000/#demo to replay a recorded run without calling a model.
 
 ## License
 
