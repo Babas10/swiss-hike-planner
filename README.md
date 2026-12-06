@@ -37,7 +37,9 @@ question ──▶ Claude (agent loop)
    segment by segment.
 3. **Places along the way** from swissNAMES3D: passes, inns and huts within ~200 m of the track,
    lakes, peaks and glaciers within ~2 km.
-4. **Nearby Wikipedia articles**, found by location rather than by name, in the canton's language.
+4. **Nearby Wikipedia articles** about notable places. All Swiss passes, peaks, lakes, glaciers,
+   gorges, castles and huts with an article (~3000) come from Wikidata in about ten queries,
+   are matched to each track locally by distance, and their intros are fetched in batches.
 5. A **text card** combining all of the above, embedded with Voyage AI (`voyage-4`) and stored
    in Postgres with pgvector next to the numeric fields.
 
@@ -72,7 +74,7 @@ forecast in the region*. Each run records:
 
 - [x] Trail data ingestion
 - [ ] Semantic search over the index
-- [ ] Train connection tool
+- [x] Train connection tool
 - [ ] Weather and daylight tools
 - [ ] Agent loop
 - [ ] Evaluation suite and results table

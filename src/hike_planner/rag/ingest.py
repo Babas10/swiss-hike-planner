@@ -1,4 +1,4 @@
-"""Build the route index: fetch open data -> route cards -> Postgres -> Voyage embeddings.
+"""Build the route index: open data -> route cards (+ Wikidata/Wikipedia) -> Postgres -> Voyage.
 
 hike-ingest --limit 10      # a quick sample
 hike-ingest                 # all ~1000 stages (cached, so re-runs are fast)
@@ -15,7 +15,7 @@ import sys
 import httpx
 
 from hike_planner.config import DATA_DIR
-from hike_planner.rag import cards, embed, geoadmin, store
+from hike_planner.rag import cards, embed, geoadmin, store, wikidata
 
 log = logging.getLogger("hike_planner.ingest")
 
@@ -67,8 +67,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-embed", action="store_true", help="skip the Voyage embedding step")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
+    logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per request is too noisy
 
     routes = build_cards(args.limit, args.only)
+    places = wikidata.download_places()
+    log.info("loaded %d notable places from Wikidata", len(places))
+    cards.attach_articles(routes, wikidata.PlaceIndex(places))
     write_jsonl(routes)
     if args.no_db:
         return 0

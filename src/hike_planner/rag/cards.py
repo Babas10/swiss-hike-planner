@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 
 from hike_planner import geo
-from hike_planner.rag import geoadmin, wikipedia
+from hike_planner.rag import geoadmin, wikidata, wikipedia
 
 # German swissNAMES3D object types -> English labels for the card.
 PLACE_LABELS = {
@@ -54,11 +54,13 @@ class Route:
     source_url: str
     places: dict[str, list[str]] = field(default_factory=dict)
     articles: list[wikipedia.Article] = field(default_factory=list)
+    track: list[geo.Point] = field(default_factory=list, repr=False)  # (lat, lon), not stored
     card: str = ""
 
     def to_row(self) -> dict:
         row = asdict(self)
         row.pop("articles")
+        row.pop("track")
         return row
 
 
@@ -69,7 +71,6 @@ def build_route(stage: geoadmin.Stage) -> Route:
     stats = geo.elevation_stats([altitude for _, altitude in profile])
     start = geo.lv95_to_wgs84(*points[0])
     end = geo.lv95_to_wgs84(*points[-1])
-    quarter_points = [geo.lv95_to_wgs84(*points[len(points) * i // 4]) for i in range(1, 4)]
     canton = geoadmin.canton(points[0])
 
     route = Route(
@@ -85,13 +86,36 @@ def build_route(stage: geoadmin.Stage) -> Route:
         end_lon=end[1],
         source_url=stage.source_url,
         places=geoadmin.names_along(points),
-        articles=wikipedia.articles_near(
-            [start, *quarter_points, end], wikipedia.language_for(canton)
-        ),
+        track=[geo.lv95_to_wgs84(*p) for p in geo.sample(points, 150)],
         **stats,
     )
     route.card = render_card(route)
     return route
+
+
+def attach_articles(routes: list[Route], index: wikidata.PlaceIndex) -> None:
+    """Add Wikipedia intros about notable places near each route, then re-render its card.
+
+    Titles are collected across all routes first, so intros are fetched in a few
+    large batches instead of one request per route.
+    """
+    picks: dict[str, list[tuple[str, str]]] = {}  # route id -> [(lang, title)]
+    wanted: dict[str, set[str]] = {}  # lang -> titles
+    for route in routes:
+        chosen = []
+        for nearby in index.near(route.track):
+            lang_title = nearby.place.title_for(wikipedia.language_for(route.canton))
+            if lang_title:
+                chosen.append(lang_title)
+                wanted.setdefault(lang_title[0], set()).add(lang_title[1])
+        picks[route.id] = chosen
+
+    extracts = {lang: wikipedia.fetch_extracts(lang, titles) for lang, titles in wanted.items()}
+    for route in routes:
+        route.articles = [
+            extracts[lang][title] for lang, title in picks[route.id] if title in extracts[lang]
+        ]
+        route.card = render_card(route)
 
 
 def render_card(route: Route) -> str:
