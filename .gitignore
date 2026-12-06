@@ -10,3 +10,4 @@ data/raw/
 data/index/
 evals/results/
 .DS_Store
+*.log
