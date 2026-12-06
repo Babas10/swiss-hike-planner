@@ -1,0 +1,1566 @@
+{
+ "connections": [
+  {
+   "from": {
+    "station": {
+     "id": "8503000",
+     "name": "Zürich HB",
+     "score": null,
+     "coordinate": {
+      "type": "WGS84",
+      "x": 47.378176,
+      "y": 8.540212
+     },
+     "distance": null
+    },
+    "arrival": null,
+    "arrivalTimestamp": null,
+    "departure": "2026-12-12T08:12:00+0100",
+    "departureTimestamp": 1797059520,
+    "delay": null,
+    "platform": "10",
+    "prognosis": {
+     "platform": null,
+     "arrival": null,
+     "departure": null,
+     "capacity1st": null,
+     "capacity2nd": null
+    },
+    "realtimeAvailability": null,
+    "location": {
+     "id": "8503000",
+     "name": "Zürich HB",
+     "score": null,
+     "coordinate": {
+      "type": "WGS84",
+      "x": 47.378176,
+      "y": 8.540212
+     },
+     "distance": null
+    }
+   },
+   "to": {
+    "station": {
+     "id": "8503616",
+     "name": "Elm, Dorf",
+     "score": null,
+     "coordinate": {
+      "type": "WGS84",
+      "x": 46.918921,
+      "y": 9.171889
+     },
+     "distance": null
+    },
+    "arrival": "2026-12-12T09:50:00+0100",
+    "arrivalTimestamp": 1797065400,
+    "departure": null,
+    "departureTimestamp": null,
+    "delay": null,
+    "platform": "",
+    "prognosis": {
+     "platform": null,
+     "arrival": null,
+     "departure": null,
+     "capacity1st": null,
+     "capacity2nd": null
+    },
+    "realtimeAvailability": null,
+    "location": {
+     "id": "8503616",
+     "name": "Elm, Dorf",
+     "score": null,
+     "coordinate": {
+      "type": "WGS84",
+      "x": 46.918921,
+      "y": 9.171889
+     },
+     "distance": null
+    }
+   },
+   "duration": "00d01:38:00",
+   "transfers": 2,
+   "service": null,
+   "products": [
+    "IR 35",
+    "S6",
+    "541"
+   ],
+   "capacity1st": 1,
+   "capacity2nd": 1,
+   "sections": [
+    {
+     "journey": {
+      "name": "002359",
+      "category": "IR",
+      "subcategory": null,
+      "categoryCode": 2,
+      "number": "35",
+      "operator": "SBB",
+      "to": "Chur",
+      "passList": [
+       {
+        "station": {
+         "id": "8503000",
+         "name": "Zürich HB",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.378176,
+          "y": 8.540212
+         },
+         "distance": null
+        },
+        "arrival": null,
+        "arrivalTimestamp": null,
+        "departure": "2026-12-12T08:12:00+0100",
+        "departureTimestamp": 1797059520,
+        "delay": null,
+        "platform": "10",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503000",
+         "name": "Zürich HB",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.378176,
+          "y": 8.540212
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503202",
+         "name": "Thalwil",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.29598,
+          "y": 8.564771
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T08:21:00+0100",
+        "arrivalTimestamp": 1797060060,
+        "departure": "2026-12-12T08:21:00+0100",
+        "departureTimestamp": 1797060060,
+        "delay": null,
+        "platform": "4",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503202",
+         "name": "Thalwil",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.29598,
+          "y": 8.564771
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503206",
+         "name": "Wädenswil",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.229304,
+          "y": 8.675219
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T08:31:00+0100",
+        "arrivalTimestamp": 1797060660,
+        "departure": "2026-12-12T08:31:00+0100",
+        "departureTimestamp": 1797060660,
+        "delay": null,
+        "platform": "3",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503206",
+         "name": "Wädenswil",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.229304,
+          "y": 8.675219
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503209",
+         "name": "Pfäffikon SZ",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.203,
+          "y": 8.77813
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T08:39:00+0100",
+        "arrivalTimestamp": 1797061140,
+        "departure": "2026-12-12T08:41:00+0100",
+        "departureTimestamp": 1797061260,
+        "delay": null,
+        "platform": "5",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503209",
+         "name": "Pfäffikon SZ",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.203,
+          "y": 8.77813
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503221",
+         "name": "Siebnen-Wangen",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.182672,
+          "y": 8.900714
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T08:48:00+0100",
+        "arrivalTimestamp": 1797061680,
+        "departure": "2026-12-12T08:48:00+0100",
+        "departureTimestamp": 1797061680,
+        "delay": null,
+        "platform": "4",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503221",
+         "name": "Siebnen-Wangen",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.182672,
+          "y": 8.900714
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503225",
+         "name": "Ziegelbrücke",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.136159,
+          "y": 9.060049
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T08:58:00+0100",
+        "arrivalTimestamp": 1797062280,
+        "departure": null,
+        "departureTimestamp": null,
+        "delay": null,
+        "platform": "9",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503225",
+         "name": "Ziegelbrücke",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.136159,
+          "y": 9.060049
+         },
+         "distance": null
+        }
+       }
+      ],
+      "capacity1st": 1,
+      "capacity2nd": 1,
+      "trip": {
+       "id": ".ojp-91-35-B.1.TA.569.j26",
+       "date": "2026-12-12"
+      }
+     },
+     "walk": null,
+     "departure": {
+      "station": {
+       "id": "8503000",
+       "name": "Zürich HB",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 47.378176,
+        "y": 8.540212
+       },
+       "distance": null
+      },
+      "arrival": null,
+      "arrivalTimestamp": null,
+      "departure": "2026-12-12T08:12:00+0100",
+      "departureTimestamp": 1797059520,
+      "delay": null,
+      "platform": "10",
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": 1,
+       "capacity2nd": 1
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8503000",
+       "name": "Zürich HB",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 47.378176,
+        "y": 8.540212
+       },
+       "distance": null
+      }
+     },
+     "arrival": {
+      "station": {
+       "id": "8503225",
+       "name": "Ziegelbrücke",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 47.136159,
+        "y": 9.060049
+       },
+       "distance": null
+      },
+      "arrival": "2026-12-12T08:58:00+0100",
+      "arrivalTimestamp": 1797062280,
+      "departure": null,
+      "departureTimestamp": null,
+      "delay": null,
+      "platform": "9",
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": null,
+       "capacity2nd": null
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8503225",
+       "name": "Ziegelbrücke",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 47.136159,
+        "y": 9.060049
+       },
+       "distance": null
+      }
+     }
+    },
+    {
+     "journey": {
+      "name": "011631",
+      "category": "S",
+      "subcategory": null,
+      "categoryCode": 5,
+      "number": "6",
+      "operator": "SOB-sob",
+      "to": "Linthal",
+      "passList": [
+       {
+        "station": {
+         "id": "8503225",
+         "name": "Ziegelbrücke",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.136159,
+          "y": 9.060049
+         },
+         "distance": null
+        },
+        "arrival": null,
+        "arrivalTimestamp": null,
+        "departure": "2026-12-12T09:02:00+0100",
+        "departureTimestamp": 1797062520,
+        "delay": null,
+        "platform": "10",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503225",
+         "name": "Ziegelbrücke",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.136159,
+          "y": 9.060049
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503226",
+         "name": "Nieder- und Oberurnen",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.122365,
+          "y": 9.062393
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:04:00+0100",
+        "arrivalTimestamp": 1797062640,
+        "departure": "2026-12-12T09:04:00+0100",
+        "departureTimestamp": 1797062640,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503226",
+         "name": "Nieder- und Oberurnen",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.122365,
+          "y": 9.062393
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503227",
+         "name": "Näfels-Mollis",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.098716,
+          "y": 9.069957
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:07:00+0100",
+        "arrivalTimestamp": 1797062820,
+        "departure": "2026-12-12T09:07:00+0100",
+        "departureTimestamp": 1797062820,
+        "delay": null,
+        "platform": "1",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503227",
+         "name": "Näfels-Mollis",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.098716,
+          "y": 9.069957
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503228",
+         "name": "Netstal",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.064528,
+          "y": 9.059438
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:10:00+0100",
+        "arrivalTimestamp": 1797063000,
+        "departure": "2026-12-12T09:10:00+0100",
+        "departureTimestamp": 1797063000,
+        "delay": null,
+        "platform": "1",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503228",
+         "name": "Netstal",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.064528,
+          "y": 9.059438
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503230",
+         "name": "Glarus",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.039923,
+          "y": 9.071565
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:15:00+0100",
+        "arrivalTimestamp": 1797063300,
+        "departure": "2026-12-12T09:16:00+0100",
+        "departureTimestamp": 1797063360,
+        "delay": null,
+        "platform": "2",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503230",
+         "name": "Glarus",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.039923,
+          "y": 9.071565
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503231",
+         "name": "Ennenda",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.032962,
+          "y": 9.077197
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:17:00+0100",
+        "arrivalTimestamp": 1797063420,
+        "departure": "2026-12-12T09:17:00+0100",
+        "departureTimestamp": 1797063420,
+        "delay": null,
+        "platform": "1",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503231",
+         "name": "Ennenda",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.032962,
+          "y": 9.077197
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503232",
+         "name": "Mitlödi",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.010132,
+          "y": 9.081213
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:21:00+0100",
+        "arrivalTimestamp": 1797063660,
+        "departure": "2026-12-12T09:21:00+0100",
+        "departureTimestamp": 1797063660,
+        "delay": null,
+        "platform": "2",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": 1,
+         "capacity2nd": 1
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503232",
+         "name": "Mitlödi",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 47.010132,
+          "y": 9.081213
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503233",
+         "name": "Schwanden GL",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.99685,
+          "y": 9.077467
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:24:00+0100",
+        "arrivalTimestamp": 1797063840,
+        "departure": null,
+        "departureTimestamp": null,
+        "delay": null,
+        "platform": "3",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503233",
+         "name": "Schwanden GL",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.99685,
+          "y": 9.077467
+         },
+         "distance": null
+        }
+       }
+      ],
+      "capacity1st": 1,
+      "capacity2nd": 1,
+      "trip": {
+       "id": ".ojp-91-6-G.1.TA.600.j26",
+       "date": "2026-12-12"
+      }
+     },
+     "walk": null,
+     "departure": {
+      "station": {
+       "id": "8503225",
+       "name": "Ziegelbrücke",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 47.136159,
+        "y": 9.060049
+       },
+       "distance": null
+      },
+      "arrival": null,
+      "arrivalTimestamp": null,
+      "departure": "2026-12-12T09:02:00+0100",
+      "departureTimestamp": 1797062520,
+      "delay": null,
+      "platform": "10",
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": 1,
+       "capacity2nd": 1
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8503225",
+       "name": "Ziegelbrücke",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 47.136159,
+        "y": 9.060049
+       },
+       "distance": null
+      }
+     },
+     "arrival": {
+      "station": {
+       "id": "8503233",
+       "name": "Schwanden GL",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.99685,
+        "y": 9.077467
+       },
+       "distance": null
+      },
+      "arrival": "2026-12-12T09:24:00+0100",
+      "arrivalTimestamp": 1797063840,
+      "departure": null,
+      "departureTimestamp": null,
+      "delay": null,
+      "platform": "3",
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": null,
+       "capacity2nd": null
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8503233",
+       "name": "Schwanden GL",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.99685,
+        "y": 9.077467
+       },
+       "distance": null
+      }
+     }
+    },
+    {
+     "journey": null,
+     "walk": {
+      "duration": 120
+     },
+     "departure": {
+      "station": {
+       "id": "8503233",
+       "name": "Schwanden GL",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.99685,
+        "y": 9.077467
+       },
+       "distance": null
+      },
+      "arrival": null,
+      "arrivalTimestamp": null,
+      "departure": "2026-12-12T09:24:00+0100",
+      "departureTimestamp": 1797063840,
+      "delay": null,
+      "platform": "3",
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": null,
+       "capacity2nd": null
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8503233",
+       "name": "Schwanden GL",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.99685,
+        "y": 9.077467
+       },
+       "distance": null
+      }
+     },
+     "arrival": {
+      "station": {
+       "id": "8577526",
+       "name": "Schwanden GL, Bahnhof",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.996808,
+        "y": 9.077629
+       },
+       "distance": null
+      },
+      "arrival": "2026-12-12T09:26:00+0100",
+      "arrivalTimestamp": 1797063960,
+      "departure": null,
+      "departureTimestamp": null,
+      "delay": null,
+      "platform": "C",
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": null,
+       "capacity2nd": null
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8577526",
+       "name": "Schwanden GL, Bahnhof",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.996808,
+        "y": 9.077629
+       },
+       "distance": null
+      }
+     }
+    },
+    {
+     "journey": {
+      "name": "000009",
+      "category": "B",
+      "subcategory": null,
+      "categoryCode": 6,
+      "number": "541",
+      "operator": "AS",
+      "to": "Elm, Sportbahnen",
+      "passList": [
+       {
+        "station": {
+         "id": "8577526",
+         "name": "Schwanden GL, Bahnhof",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.996808,
+          "y": 9.077629
+         },
+         "distance": null
+        },
+        "arrival": null,
+        "arrivalTimestamp": null,
+        "departure": "2026-12-12T09:28:00+0100",
+        "departureTimestamp": 1797064080,
+        "delay": null,
+        "platform": "C",
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8577526",
+         "name": "Schwanden GL, Bahnhof",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.996808,
+          "y": 9.077629
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503618",
+         "name": "Schwanden GL, Au",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.996219,
+          "y": 9.084339
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:29:00+0100",
+        "arrivalTimestamp": 1797064140,
+        "departure": "2026-12-12T09:29:00+0100",
+        "departureTimestamp": 1797064140,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503618",
+         "name": "Schwanden GL, Au",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.996219,
+          "y": 9.084339
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503259",
+         "name": "Wart",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.998958,
+          "y": 9.113058
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:31:00+0100",
+        "arrivalTimestamp": 1797064260,
+        "departure": "2026-12-12T09:31:00+0100",
+        "departureTimestamp": 1797064260,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503259",
+         "name": "Wart",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.998958,
+          "y": 9.113058
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503272",
+         "name": "Engi, Vorderdorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.984755,
+          "y": 9.144643
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:36:00+0100",
+        "arrivalTimestamp": 1797064560,
+        "departure": "2026-12-12T09:36:00+0100",
+        "departureTimestamp": 1797064560,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503272",
+         "name": "Engi, Vorderdorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.984755,
+          "y": 9.144643
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503271",
+         "name": "Engi, Weberei",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.98492,
+          "y": 9.151704
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:37:00+0100",
+        "arrivalTimestamp": 1797064620,
+        "departure": "2026-12-12T09:37:00+0100",
+        "departureTimestamp": 1797064620,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503271",
+         "name": "Engi, Weberei",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.98492,
+          "y": 9.151704
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503270",
+         "name": "Engi, Dorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.980538,
+          "y": 9.153725
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:38:00+0100",
+        "arrivalTimestamp": 1797064680,
+        "departure": "2026-12-12T09:38:00+0100",
+        "departureTimestamp": 1797064680,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503270",
+         "name": "Engi, Dorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.980538,
+          "y": 9.153725
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503273",
+         "name": "Engi, Hinterdorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.97509,
+          "y": 9.159232
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:40:00+0100",
+        "arrivalTimestamp": 1797064800,
+        "departure": "2026-12-12T09:40:00+0100",
+        "departureTimestamp": 1797064800,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503273",
+         "name": "Engi, Hinterdorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.97509,
+          "y": 9.159232
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8589548",
+         "name": "Engi, Landesplattenberg",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.972785,
+          "y": 9.162385
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:40:00+0100",
+        "arrivalTimestamp": 1797064800,
+        "departure": "2026-12-12T09:40:00+0100",
+        "departureTimestamp": 1797064800,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8589548",
+         "name": "Engi, Landesplattenberg",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.972785,
+          "y": 9.162385
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503255",
+         "name": "Matt, Dorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.961634,
+          "y": 9.17047
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:43:00+0100",
+        "arrivalTimestamp": 1797064980,
+        "departure": "2026-12-12T09:43:00+0100",
+        "departureTimestamp": 1797064980,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503255",
+         "name": "Matt, Dorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.961634,
+          "y": 9.17047
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503274",
+         "name": "Matt, Station",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.957949,
+          "y": 9.171386
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:44:00+0100",
+        "arrivalTimestamp": 1797065040,
+        "departure": "2026-12-12T09:44:00+0100",
+        "departureTimestamp": 1797065040,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503274",
+         "name": "Matt, Station",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.957949,
+          "y": 9.171386
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8589545",
+         "name": "Matt, Brummbach",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.954558,
+          "y": 9.171197
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:45:00+0100",
+        "arrivalTimestamp": 1797065100,
+        "departure": "2026-12-12T09:45:00+0100",
+        "departureTimestamp": 1797065100,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8589545",
+         "name": "Matt, Brummbach",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.954558,
+          "y": 9.171197
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503258",
+         "name": "Elm, Meissenboden",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.940337,
+          "y": 9.169356
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:46:00+0100",
+        "arrivalTimestamp": 1797065160,
+        "departure": "2026-12-12T09:46:00+0100",
+        "departureTimestamp": 1797065160,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503258",
+         "name": "Elm, Meissenboden",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.940337,
+          "y": 9.169356
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503266",
+         "name": "Elm, Schwändi",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.930057,
+          "y": 9.172554
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:47:00+0100",
+        "arrivalTimestamp": 1797065220,
+        "departure": "2026-12-12T09:47:00+0100",
+        "departureTimestamp": 1797065220,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503266",
+         "name": "Elm, Schwändi",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.930057,
+          "y": 9.172554
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503277",
+         "name": "Elm, Station",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.922265,
+          "y": 9.173057
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:49:00+0100",
+        "arrivalTimestamp": 1797065340,
+        "departure": "2026-12-12T09:49:00+0100",
+        "departureTimestamp": 1797065340,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503277",
+         "name": "Elm, Station",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.922265,
+          "y": 9.173057
+         },
+         "distance": null
+        }
+       },
+       {
+        "station": {
+         "id": "8503616",
+         "name": "Elm, Dorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.918921,
+          "y": 9.171889
+         },
+         "distance": null
+        },
+        "arrival": "2026-12-12T09:50:00+0100",
+        "arrivalTimestamp": 1797065400,
+        "departure": null,
+        "departureTimestamp": null,
+        "delay": null,
+        "platform": null,
+        "prognosis": {
+         "platform": null,
+         "arrival": null,
+         "departure": null,
+         "capacity1st": null,
+         "capacity2nd": null
+        },
+        "realtimeAvailability": null,
+        "location": {
+         "id": "8503616",
+         "name": "Elm, Dorf",
+         "score": null,
+         "coordinate": {
+          "type": "WGS84",
+          "x": 46.918921,
+          "y": 9.171889
+         },
+         "distance": null
+        }
+       }
+      ],
+      "capacity1st": null,
+      "capacity2nd": null,
+      "trip": {
+       "id": ".ojp-92-541.1.TA.68.j26",
+       "date": "2026-12-12"
+      }
+     },
+     "walk": null,
+     "departure": {
+      "station": {
+       "id": "8577526",
+       "name": "Schwanden GL, Bahnhof",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.996808,
+        "y": 9.077629
+       },
+       "distance": null
+      },
+      "arrival": null,
+      "arrivalTimestamp": null,
+      "departure": "2026-12-12T09:28:00+0100",
+      "departureTimestamp": 1797064080,
+      "delay": null,
+      "platform": "C",
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": null,
+       "capacity2nd": null
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8577526",
+       "name": "Schwanden GL, Bahnhof",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.996808,
+        "y": 9.077629
+       },
+       "distance": null
+      }
+     },
+     "arrival": {
+      "station": {
+       "id": "8503616",
+       "name": "Elm, Dorf",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.918921,
+        "y": 9.171889
+       },
+       "distance": null
+      },
+      "arrival": "2026-12-12T09:50:00+0100",
+      "arrivalTimestamp": 1797065400,
+      "departure": null,
+      "departureTimestamp": null,
+      "delay": null,
+      "platform": null,
+      "prognosis": {
+       "platform": null,
+       "arrival": null,
+       "departure": null,
+       "capacity1st": null,
+       "capacity2nd": null
+      },
+      "realtimeAvailability": null,
+      "location": {
+       "id": "8503616",
+       "name": "Elm, Dorf",
+       "score": null,
+       "coordinate": {
+        "type": "WGS84",
+        "x": 46.918921,
+        "y": 9.171889
+       },
+       "distance": null
+      }
+     }
+    }
+   ]
+  }
+ ]
+}
