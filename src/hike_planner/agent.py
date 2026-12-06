@@ -61,6 +61,9 @@ _RULES = """\
   difficulty filter, so routes that connect them are found. If such a route is high or
   long, still show it and say plainly in its "why" what makes it hard (for example a
   2600 m pass under snow in December), then offer easier alternatives.
+- When the hiker says where they come from, pass it as travel_from in search_routes,
+  and their travel limit, if any, as max_travel_hours. Put "at least" limits in the
+  min_ filters (min_ascent_m for "at least 1000 m of climb").
 - Never say that no route exists when your searches used filters: say what the filters
   excluded instead.
 - Official stages (search_routes) are signposted and described: prefer them when they

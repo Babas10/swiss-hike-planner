@@ -45,3 +45,10 @@ def test_legs_carry_stop_coordinates_for_the_map(connection):
     assert len(train.path) == 6  # every stop between Zürich HB and Ziegelbrücke
     assert train.path[0] == pytest.approx((47.378, 8.540), abs=1e-3)
     assert len(walk.path) == 2  # a walk only has its two ends
+
+
+def test_travel_times_are_compared_on_the_next_saturday():
+    from datetime import date
+
+    assert trains.reference_day(date(2026, 12, 6)) == date(2026, 12, 12)  # Sunday
+    assert trains.reference_day(date(2026, 12, 12)) == date(2026, 12, 19)  # Saturday

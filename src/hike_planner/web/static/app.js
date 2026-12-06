@@ -194,7 +194,8 @@ function statsHtml(r) {
   return `<span><b>${r.distance_km}</b> km</span>` +
     `<span>↗ <b>${r.ascent_m}</b> m ↘ <b>${r.descent_m}</b> m</span>` +
     `<span>⏱ <b>${duration(r.hiking_time_min)}</b></span>` +
-    `<span>▲ <b>${r.max_alt_m}</b> m</span>`;
+    `<span>▲ <b>${r.max_alt_m}</b> m</span>` +
+    (r.travel_min ? `<span title="Public transport, Saturday morning">🚆 <b>${duration(r.travel_min)}</b> from ${esc(r.travel_from)}</span>` : "");
 }
 
 function markSelected(id) {

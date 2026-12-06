@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
+
+import httpx
 
 from hike_planner.http import cached_json
 
@@ -153,3 +155,30 @@ def _duration_min(value: str) -> int:
         raise ValueError(f"unexpected duration {value!r}")
     days, hours, minutes, _ = map(int, match.groups())
     return days * 1440 + hours * 60 + minutes
+
+
+TRAVEL_DEPART = time(7, 0)
+
+
+def reference_day(today: date | None = None) -> date:
+    """The next Saturday: travel times are compared on a typical hiking day."""
+    today = today or date.today()
+    return today + timedelta(days=(5 - today.weekday()) % 7 or 7)
+
+
+def travel_minutes(origin: str, lat: float, lon: float, day: date | None = None) -> int | None:
+    """Quickest public transport time from `origin` to the stop nearest a point.
+
+    Looks at the first connections after 07:00 on `day` (default: next Saturday).
+    None if there is no stop nearby or no connection.
+    """
+    stops = nearest_stops(lat, lon, limit=1)
+    if not stops:
+        return None
+    try:
+        connections = find_connections(
+            origin, stops[0].id, day or reference_day(), TRAVEL_DEPART, limit=4
+        )
+    except httpx.HTTPError:
+        return None
+    return min((c.duration_min for c in connections), default=None)

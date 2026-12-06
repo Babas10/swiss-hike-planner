@@ -8,6 +8,7 @@ Some tools also return structured `data` for the web page (route cards).
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, time
 
@@ -72,15 +73,34 @@ def search_routes(
     max_altitude_m: int | None = None,
     cantons: list[str] | None = None,
     limit: int = 5,
+    min_ascent_m: int | None = None,
+    travel_from: str | None = None,
+    max_travel_hours: float | None = None,
 ) -> ToolOutput:
     filters = store.Filters(
         max_hiking_time_min=round(max_hours * 60) if max_hours else None,
         min_hiking_time_min=round(min_hours * 60) if min_hours else None,
         max_ascent_m=max_ascent_m,
+        min_ascent_m=min_ascent_m,
         max_altitude_m=max_altitude_m,
         cantons=cantons,
     )
-    rows = search.search_routes(query, filters, max(1, min(limit or 5, 8)))
+    limit = max(1, min(limit or 5, 8))
+    travel_limit = round(max_travel_hours * 60) if travel_from and max_travel_hours else None
+    # The travel limit is checked after the search: fetch more candidates to filter.
+    rows = search.search_routes(query, filters, TRAVEL_CANDIDATES if travel_limit else limit)
+    travel: dict[str, int | None] = {}
+    if travel_from and rows:
+        travel = _travel_times(travel_from, rows)
+    if travel_limit:
+        too_far = [r for r in rows if travel[r["id"]] is None or travel[r["id"]] > travel_limit]
+        rows = [r for r in rows if r not in too_far][:limit]
+        if not rows:
+            return ToolOutput(
+                f"No route matches these filters within {hours_minutes(travel_limit)} of "
+                f"{travel_from} ({len(too_far)} matches were further). Try relaxing them.",
+                {"routes": []},
+            )
     if not rows:
         return ToolOutput("No route matches these filters. Try relaxing them.", {"routes": []})
     blocks = []
@@ -95,10 +115,35 @@ def search_routes(
             stats,
             f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
             f"  End stop: {_stop_name(r['end_lat'], r['end_lon'])}",
-            *(f"  {h}" for h in highlights(r["card"])),
         ]
+        if travel_from:
+            lines.append(f"  {_travel_text(travel_from, travel.get(r['id']))}")
+        lines += [f"  {h}" for h in highlights(r["card"])]
         blocks.append("\n".join(lines))
-    return ToolOutput("\n\n".join(blocks), {"routes": [route_summary(r) for r in rows]})
+    routes = [route_summary(r) | _travel_fields(travel_from, travel.get(r["id"])) for r in rows]
+    return ToolOutput("\n\n".join(blocks), {"routes": routes})
+
+
+TRAVEL_CANDIDATES = 24
+
+
+def _travel_times(origin: str, rows: list[dict]) -> dict[str, int | None]:
+    """Public transport time from `origin` to each route's start, looked up in parallel."""
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        minutes = pool.map(
+            lambda r: trains.travel_minutes(origin, r["start_lat"], r["start_lon"]), rows
+        )
+        return {r["id"]: m for r, m in zip(rows, minutes, strict=True)}
+
+
+def _travel_text(origin: str, minutes: int | None) -> str:
+    if minutes is None:
+        return f"Travel from {origin}: no connection found"
+    return f"Travel from {origin}: {hours_minutes(minutes)} by public transport (Saturday morning)"
+
+
+def _travel_fields(origin: str | None, minutes: int | None) -> dict:
+    return {"travel_from": origin, "travel_min": minutes} if origin and minutes else {}
 
 
 def plan_custom_route(places: list[str], max_trail: str) -> ToolOutput:
@@ -159,9 +204,12 @@ def present_options(origin: str | None, day: str | None, options: list[dict]) ->
         raise ToolError("Give at least one option.")
     if day is not None:
         _date(day)
-    shown = []
-    for option in options:
-        shown.append(route_summary(_route(option["route_id"])) | {"why": option["why"]})
+    rows = [_route(option["route_id"]) for option in options]
+    travel = _travel_times(origin, rows) if origin else {}
+    shown = [
+        route_summary(row) | _travel_fields(origin, travel.get(row["id"])) | {"why": option["why"]}
+        for row, option in zip(rows, options, strict=True)
+    ]
     return ToolOutput(
         f"{len(shown)} options are now shown to the hiker as cards.",
         {"origin": origin, "day": day, "options": shown},
@@ -233,6 +281,21 @@ TOOLS = [
                     "description": "Two-letter canton codes, e.g. ['ZH', 'SZ'].",
                 },
                 "limit": {"type": "integer", "description": "Number of results, 1 to 8."},
+                "min_ascent_m": {
+                    **_NULLABLE_INT,
+                    "description": "Min total climb in metres, for hikers who want a real climb.",
+                },
+                "travel_from": {
+                    "type": ["string", "null"],
+                    "description": (
+                        "Where the hiker travels from (a Swiss town or station). Adds the "
+                        "public transport time to each route's start."
+                    ),
+                },
+                "max_travel_hours": {
+                    **_NULLABLE_NUMBER,
+                    "description": "Drop routes whose start is further than this from travel_from.",
+                },
             },
             "required": [
                 "query",
@@ -242,6 +305,9 @@ TOOLS = [
                 "max_altitude_m",
                 "cantons",
                 "limit",
+                "min_ascent_m",
+                "travel_from",
+                "max_travel_hours",
             ],
             "additionalProperties": False,
         },

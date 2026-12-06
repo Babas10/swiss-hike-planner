@@ -89,6 +89,7 @@ class Filters:
     max_hiking_time_min: int | None = None
     min_hiking_time_min: int | None = None
     max_ascent_m: int | None = None
+    min_ascent_m: int | None = None
     max_altitude_m: int | None = None
     cantons: list[str] | None = None
 
@@ -107,6 +108,9 @@ def search(
     if filters.max_ascent_m is not None:
         where.append("ascent_m <= %(max_ascent)s")
         params["max_ascent"] = filters.max_ascent_m
+    if filters.min_ascent_m is not None:
+        where.append("ascent_m >= %(min_ascent)s")
+        params["min_ascent"] = filters.min_ascent_m
     if filters.max_altitude_m is not None:
         where.append("max_alt_m <= %(max_alt)s")
         params["max_alt"] = filters.max_altitude_m
