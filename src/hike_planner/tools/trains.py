@@ -8,7 +8,7 @@ ever sees a compact summary, which is what keeps token use low.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 
 from hike_planner.http import cached_json
@@ -31,6 +31,7 @@ class Leg:
     departure: datetime | None
     to_stop: str
     arrival: datetime | None
+    path: list[tuple[float, float]] = field(default_factory=list, repr=False)  # (lat, lon)
 
     def __str__(self) -> str:
         dep = self.departure.strftime("%H:%M") if self.departure else "--:--"
@@ -120,7 +121,23 @@ def _parse_leg(section: dict) -> Leg:
         departure=_timestamp(section["departure"].get("departure")),
         to_stop=section["arrival"]["station"]["name"],
         arrival=_timestamp(section["arrival"].get("arrival")),
+        path=_path(section),
     )
+
+
+def _path(section: dict) -> list[tuple[float, float]]:
+    """Stop coordinates along the leg, for drawing it on a map."""
+    stops = (section.get("journey") or {}).get("passList") or [
+        section["departure"],
+        section["arrival"],
+    ]
+    points = []
+    for stop in stops:
+        coordinate = (stop.get("station") or {}).get("coordinate") or {}
+        # The API calls latitude "x" and longitude "y".
+        if coordinate.get("x") is not None and coordinate.get("y") is not None:
+            points.append((coordinate["x"], coordinate["y"]))
+    return points
 
 
 def _timestamp(value: str | None) -> datetime | None:

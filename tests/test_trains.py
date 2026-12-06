@@ -38,3 +38,10 @@ def test_summary_is_short_and_readable(connection):
 )
 def test_duration_parsing(raw, minutes):
     assert trains._duration_min(raw) == minutes
+
+
+def test_legs_carry_stop_coordinates_for_the_map(connection):
+    train, walk = connection.legs[0], connection.legs[2]
+    assert len(train.path) == 6  # every stop between Zürich HB and Ziegelbrücke
+    assert train.path[0] == pytest.approx((47.378, 8.540), abs=1e-3)
+    assert len(walk.path) == 2  # a walk only has its two ends
