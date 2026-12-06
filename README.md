@@ -82,6 +82,14 @@ custom route on the full network: the swissTLM3D hiking trails from swisstopo, a
   rejected rather than guessed), snap to the nearest allowed trail, and are joined with
   `pgr_dijkstra` on walking time, using only the trail types the hiker accepts:
   hiking (yellow), mountain (red-white) or alpine (blue-white).
+- Names that the place search misses (passes, huts, lakes such as the Bachalpsee) are
+  looked up in swissNAMES3D and Wikidata. An exact name in a same-named municipality
+  wins over a namesake elsewhere ("Grindelwald" is also a hamlet in Lucerne).
+- Loops (`plan_loop`) come back to the start. Given places, they go out through them
+  and back on other paths where possible. Given a duration, the router finds the
+  junctions 35-50 % of that time away, keeps the furthest one in each of 8 compass
+  directions, routes out and back to each with already walked segments 4 times as
+  costly, and keeps the loop closest to the target time with the least path walked twice.
 
 Checked against official stages:
 
@@ -91,6 +99,11 @@ Checked against official stages:
 | `hike-route Lauterbrunnen Griesalp` | 22.4 km | +2026 m | 2612 m | 7h08 |
 | Via Alpina 1.11, Grindelwald - Lauterbrunnen (official) | 19.0 km | +1155 m | 2062 m | 5h13 |
 | `hike-route Grindelwald "Kleine Scheidegg" Lauterbrunnen` | 18.9 km | +1165 m | 2062 m | 5h12 |
+
+Loops: `hike-route --loop --hours 5 Grindelwald` gives 17.4 km, +1248 m, 5h02 with no
+path walked twice; `hike-route --loop Grindelwald Bachalpsee` 17.8 km, +1472 m, 5h37.
+In flat, sparse networks a loop can still repeat a stretch (a 3-hour loop from Zürich
+on yellow trails walks 7.3 of its 14.7 km twice); the summary says so.
 
 ## Evaluation
 
@@ -106,6 +119,7 @@ forecast in the region*. Each run records:
 
 - [x] Trail data ingestion
 - [x] Custom routes on the full trail network (pgRouting)
+- [x] Loops by duration or through chosen places
 - [x] Semantic search over the index
 - [x] Train connection tool
 - [x] Weather and daylight tools
@@ -123,8 +137,8 @@ forecast in the region*. Each run records:
 - Train connections: [transport.opendata.ch](https://transport.opendata.ch)
 - Weather, snow and daylight: [Open-Meteo](https://open-meteo.com), CC BY 4.0
 - Map tiles and hiking trail network: © [swisstopo](https://www.swisstopo.admin.ch), via
-  wmts.geo.admin.ch and data.geo.admin.ch (swissTLM3D Wanderwege); place search via
-  api3.geo.admin.ch
+  wmts.geo.admin.ch and data.geo.admin.ch (swissTLM3D Wanderwege); place search and
+  swissNAMES3D via api3.geo.admin.ch
 
 Downloaded data stays local (`data/` is git-ignored) and each source's terms of use apply to it.
 Route descriptions from SwitzerlandMobility are copyrighted and are not used.
@@ -143,6 +157,7 @@ podman compose up -d --build       # Postgres + pgvector, PostGIS, pgRouting (or
 hike-ingest --limit 20             # a quick sample; drop --limit for all stages
 hike-network                       # the trail network for custom routes (190 MB download)
 hike-route Lauterbrunnen Mürren Griesalp
+hike-route --loop --hours 5 Grindelwald
 hike-search "lake view, easy walk" --max-hours 4
 hike-plan --trace "Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"
 hike-plan --model claude-opus-5-5 "..."   # default: DeepSeek V4.1 Flash via OpenRouter
