@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Swiss Hike Planner</title>
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="landing">
+<main class="layout">
+  <section class="map-wrap">
+    <div id="map"></div>
+    <div id="elevation" class="elevation" hidden>
+      <div class="elevation-head">
+        <span id="elevation-title"></span>
+        <button type="button" id="elevation-close" class="icon-button" aria-label="Close elevation profile">×</button>
+      </div>
+      <div id="elevation-chart"></div>
+    </div>
+    <div class="legend" id="legend" hidden>
+      <span><i class="swatch hike"></i>Hike</span>
+      <span><i class="swatch train"></i>Train</span>
+      <span><i class="swatch bus"></i>Bus, boat, cable car</span>
+      <span><i class="swatch walk"></i>Walk</span>
+    </div>
+  </section>
+
+  <section class="panel">
+    <header class="brand">
+      <h1>Swiss Hike Planner</h1>
+      <p class="tagline">Describe the hike you want. Official routes, mountain weather and live timetables.</p>
+    </header>
+
+    <form id="ask" class="ask">
+      <textarea id="question" rows="3" required maxlength="1000"
+        placeholder="e.g. Saturday hike from Zürich, 3-4 hours, lake view, back by 18:00"></textarea>
+      <div class="examples">
+        <button type="button" class="chip">Saturday hike from Zürich, 3-4 hours, lake view</button>
+        <button type="button" class="chip">Easy family walk near Lucerne, under 2 hours, from Bern</button>
+        <button type="button" class="chip">Vineyards and lake views from Lausanne, about 3 hours</button>
+        <button type="button" class="chip">A gorge or waterfall in Ticino, half a day</button>
+      </div>
+      <div class="ask-row">
+        <label class="model">
+          <span>Model</span>
+          <select id="model"></select>
+        </label>
+        <button id="submit" type="submit">Find hikes</button>
+      </div>
+    </form>
+
+    <div id="results" class="results">
+      <p id="status" class="status" aria-live="polite"></p>
+      <ol id="cards" class="cards"></ol>
+      <p id="usage" class="usage"></p>
+      <p id="error" class="error" hidden></p>
+    </div>
+  </section>
+</main>
+
+<template id="card-template">
+  <li class="card">
+    <button type="button" class="card-head">
+      <span class="num"></span>
+      <span class="card-main">
+        <span class="card-title"></span>
+        <span class="stats"></span>
+        <span class="why"></span>
+      </span>
+    </button>
+    <div class="card-body" hidden></div>
+  </li>
+</template>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>
