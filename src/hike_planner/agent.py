@@ -69,12 +69,15 @@ _RULES = """\
   fine with mountain paths; never use "alpine" unless they ask for alpine routes. Add a
   pass, hut or village in between to choose the way: the quickest path is often the
   valley. Say which trail types a custom route uses.
+- When the hiker wants a round trip, a loop, or to come back to where they started,
+  use plan_loop (with hours, or with a lake, hut or pass to go through). Official
+  stages that are loops also fit. Mention it if part of a loop is walked twice.
 """
 
 PLAN_PROMPT = f"""\
 You plan day hikes in Switzerland using public transport. Your tools: search_routes
-(official hiking route stages), plan_custom_route (any walk on the marked trail
-network), get_forecast (weather, snow and daylight on a route) and find_connections
+(official hiking route stages), plan_custom_route and plan_loop (any walk or round
+hike on the marked trail network), get_forecast (weather, snow and daylight on a route) and find_connections
 (Swiss public transport timetable).
 
 How to work:
@@ -98,7 +101,7 @@ Answer format (plain text, concise):
 
 OPTIONS_PROMPT = f"""\
 You help someone choose a day hike in Switzerland. Find good options with
-search_routes and, when useful, plan_custom_route, then call present_options once with
+search_routes and, when useful, plan_custom_route or plan_loop, then call present_options once with
 the 3 to 5 best, best first.
 
 How to work:
@@ -115,9 +118,12 @@ How to work:
 MODES = {
     "plan": (
         PLAN_PROMPT,
-        ["search_routes", "plan_custom_route", "get_forecast", "find_connections"],
+        ["search_routes", "plan_custom_route", "plan_loop", "get_forecast", "find_connections"],
     ),
-    "options": (OPTIONS_PROMPT, ["search_routes", "plan_custom_route", "present_options"]),
+    "options": (
+        OPTIONS_PROMPT,
+        ["search_routes", "plan_custom_route", "plan_loop", "present_options"],
+    ),
 }
 
 

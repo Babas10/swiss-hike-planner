@@ -106,6 +106,19 @@ def plan_custom_route(places: list[str], max_trail: str) -> ToolOutput:
         route = network.plan(places, max_trail)
     except network.RouteError as exc:
         raise ToolError(str(exc)) from exc
+    return _custom_output(route)
+
+
+def plan_loop(start: str, hours: float | None, via: list[str] | None, max_trail: str) -> ToolOutput:
+    try:
+        route = network.plan_loop(start, hours, via, max_trail)
+    except network.RouteError as exc:
+        raise ToolError(str(exc)) from exc
+    return _custom_output(route)
+
+
+def _custom_output(route: network.Route) -> ToolOutput:
+    """Save a computed route so the page can show it, and describe it to the model."""
     record, profile = network.to_record(route)
     with store.connect() as conn:
         store.save_custom_route(conn, record, profile)
@@ -182,6 +195,7 @@ HANDLERS: dict[str, Callable[..., str | ToolOutput]] = {
     "get_forecast": get_forecast,
     "find_connections": find_connections,
     "plan_custom_route": plan_custom_route,
+    "plan_loop": plan_loop,
     "present_options": present_options,
 }
 
@@ -302,6 +316,47 @@ TOOLS = [
                 },
             },
             "required": ["places", "max_trail"],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "plan_loop",
+        "description": (
+            "Build a round hike on the marked Swiss trail network that starts and ends at "
+            "the same place, avoiding walking the same path twice where possible. Give "
+            "either a target walking time (hours, without breaks) or places to pass "
+            "through (via), or both. Use it when the hiker wants a loop or a round trip, "
+            "or has to come back to where they started (a car, a hotel). Returns a route id "
+            "usable like a search_routes id, with distance, climb, highest point, walking "
+            "time, trail types, how much is walked twice, and the nearest stop."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "start": {
+                    "type": "string",
+                    "description": "Swiss place where the loop starts and ends.",
+                },
+                "hours": {
+                    "type": ["number", "null"],
+                    "description": "Target walking time in hours without breaks, or null if via is given.",
+                },
+                "via": {
+                    "type": ["array", "null"],
+                    "items": {"type": "string"},
+                    "description": "Places to pass through in order (a lake, hut, pass), or null.",
+                },
+                "max_trail": {
+                    "type": "string",
+                    "enum": ["hiking", "mountain", "alpine"],
+                    "description": (
+                        "Hardest trail type allowed: hiking (yellow, easy), mountain "
+                        "(red-white, needs sure footing), alpine (blue-white, experts only)."
+                    ),
+                },
+            },
+            "required": ["start", "hours", "via", "max_trail"],
             "additionalProperties": False,
         },
         "strict": True,

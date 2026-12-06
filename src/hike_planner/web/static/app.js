@@ -107,6 +107,7 @@ function handleEvent(name, data) {
   if (name === "tool") {
     if (data.name === "search_routes") setStatus(`Searching routes: “${data.arguments.query}”`, true);
     else if (data.name === "plan_custom_route") setStatus(`Routing on the trail network: ${data.arguments.places.join(" → ")}`, true);
+    else if (data.name === "plan_loop") setStatus(`Building a loop from ${data.arguments.start}${data.arguments.hours ? ` (about ${data.arguments.hours} h)` : ""}`, true);
     else if (data.name === "present_options") setStatus("Choosing the best options", true);
   } else if (name === "routes" && !state.picked) {
     // Search results: show them right away as candidates, without duplicates.
