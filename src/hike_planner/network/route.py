@@ -2,6 +2,8 @@
 
     hike-route Lauterbrunnen Griesalp
     hike-route Lauterbrunnen Mürren Griesalp --max-trail mountain
+    hike-route --loop --hours 5 Grindelwald          # a 5-hour loop
+    hike-route --loop Grindelwald Bachalpsee         # a loop through chosen places
 
 Places are found with swisstopo's place search, snapped to the nearest trail junction,
 and joined with pgRouting's Dijkstra on walking time. Only the allowed trail types are
@@ -16,15 +18,17 @@ import difflib
 import hashlib
 import html
 import json
+import math
 import re
 from dataclasses import dataclass, field
 from itertools import pairwise
 
 from hike_planner import geo
 from hike_planner.http import cached_json
-from hike_planner.rag import store
+from hike_planner.rag import store, wikidata
 
 SEARCH = "https://api3.geo.admin.ch/rest/services/api/SearchServer"
+FIND = "https://api3.geo.admin.ch/rest/services/api/MapServer/find"
 TRAILS = {"hiking": 0, "mountain": 1, "alpine": 2}
 TRAIL_LABELS = {
     0: "hiking trail (yellow)",
@@ -34,8 +38,11 @@ TRAIL_LABELS = {
 # Named places first; a municipality's point is the middle of its area, often far from the village.
 ORIGIN_ORDER = {"gazetteer": 0, "gg25": 1, "zipcode": 2, "address": 3}
 MIN_NAME_MATCH = 0.75
+EXACT_MATCH = 0.95
 MAX_SNAP_M = 1500  # a place further than this from any allowed trail is not on the network
 SEARCH_MARGIN_M = 8000
+REUSE_PENALTY = 4  # on the way back, already walked segments cost this many times more
+LOOP_SECTORS = 8  # turnaround candidates: one per compass direction
 
 
 class RouteError(ValueError):
@@ -48,6 +55,7 @@ class Place:
     name: str
     east: float
     north: float
+    is_municipality: bool = False
 
 
 @dataclass
@@ -61,6 +69,14 @@ class Route:
     max_alt_m: float = 0.0
     meters_by_rank: dict[int, float] = field(default_factory=dict)
     points: list[tuple[float, float, float]] = field(default_factory=list)  # LV95 + altitude
+    edges: list[int] = field(default_factory=list)
+    title: str | None = None  # e.g. "Loop from Grindelwald"; default: the places in order
+    repeated_m: float = 0.0  # length walked twice (loops)
+    target_hours: float | None = None
+
+    @property
+    def name(self) -> str:
+        return self.title or " → ".join(p.name for p in self.places)
 
     @property
     def hiking_time_min(self) -> int:
@@ -83,18 +99,24 @@ class Route:
             for r, m in sorted(self.meters_by_rank.items())
             if m >= 50
         )
-        via = " -> ".join(p.name for p in self.places)
+        repeated = (
+            f" {self.repeated_m / 1000:.1f} km of it is walked twice."
+            if self.repeated_m >= 200
+            else ""
+        )
         return (
-            f"{via}: {self.length_m / 1000:.1f} km, +{self.ascent_m:.0f} m / "
+            f"{self.name}: {self.length_m / 1000:.1f} km, +{self.ascent_m:.0f} m / "
             f"-{self.descent_m:.0f} m, highest point {self.max_alt_m:.0f} m, walking time "
             f"about {self.hiking_time_min // 60}h{self.hiking_time_min % 60:02d} without breaks. "
-            f"Trails: {trails}."
+            f"Trails: {trails}.{repeated}"
         )
 
 
 def to_record(route: Route) -> tuple[dict, list[list[float]]]:
     """A custom route as a route row (same fields as an official stage) plus its profile."""
-    key = json.dumps([[p.name for p in route.places], route.max_rank]).encode()
+    key = json.dumps(
+        [route.name, [p.name for p in route.places], route.max_rank, route.target_hours]
+    ).encode()
     profile = route.profile()
     trails = [
         f"{TRAIL_LABELS[r]} {m / 1000:.1f} km"
@@ -103,7 +125,7 @@ def to_record(route: Route) -> tuple[dict, list[list[float]]]:
     ]
     record = {
         "id": store.CUSTOM_PREFIX + hashlib.sha1(key).hexdigest()[:10],
-        "title": " → ".join(p.name for p in route.places),
+        "title": route.name,
         "canton": None,
         "distance_km": round(route.length_m / 1000, 1),
         "ascent_m": round(route.ascent_m),
@@ -122,27 +144,106 @@ def to_record(route: Route) -> tuple[dict, list[list[float]]]:
 
 
 def find_place(name: str) -> Place:
-    """The best match for a Swiss place name; raises RouteError if nothing matches well."""
+    """The best match for a Swiss place name; raises RouteError if nothing matches well.
+
+    Tries, in order: an exact match in swisstopo's place search (towns, villages,
+    localities), an exact name in swissNAMES3D (passes, huts, peaks), a Wikidata place
+    (lakes, waterfalls, summits under their usual names, e.g. "Bachalpsee"), and finally
+    a close match in the place search, so typos still work.
+    """
+    located = _search_locations(name)
+    exact = [c for c in located if c[0] >= EXACT_MATCH]
+    if exact:
+        return _pick_exact([place for _, place, _ in exact])
+    for lookup in (_swissnames, _wikidata):
+        place = lookup(name)
+        if place:
+            return place
+    close = [c for c in located if c[0] >= MIN_NAME_MATCH]
+    if close:
+        return close[0][1]
+    seen = list(dict.fromkeys(c[1].name for c in located[:5]))
+    hint = f" Closest names found: {', '.join(seen)}." if seen else ""
+    raise RouteError(f"No Swiss place called {name!r}.{hint} Try another spelling.")
+
+
+def _pick_exact(places: list[Place]) -> Place:
+    """Among places with the exact name, prefer the village inside the same-named municipality.
+
+    "Grindelwald" is a municipality in Bern and also a hamlet in Lucerne: the hiker means
+    the village in the municipality. A municipality's own point is the middle of its
+    area, so the nearest named place to it is used instead.
+    """
+    municipality = next((p for p in places if p.is_municipality), None)
+    named = [p for p in places if not p.is_municipality]
+    if municipality is None or not named:
+        return places[0]
+    return min(
+        named, key=lambda p: (p.east - municipality.east) ** 2 + (p.north - municipality.north) ** 2
+    )
+
+
+def _search_locations(name: str) -> list[tuple[float, Place, int]]:
+    """(name similarity, place, origin order) from the place search, best first.
+
+    Named places come before municipalities (a municipality's point is the middle of its
+    area); otherwise swisstopo's own relevance order is kept.
+    """
     response = cached_json(
         "geoadmin-search",
         "GET",
         SEARCH,
         params={"searchText": name, "type": "locations", "sr": 2056, "limit": 10},
     )
-    candidates = []
-    for result in response.get("results", []):
+    found = []
+    for i, result in enumerate(response.get("results", [])):
         attrs = result["attrs"]
         label = place_name(attrs["label"])
-        score = difflib.SequenceMatcher(None, name.casefold(), label.casefold()).ratio()
-        if score >= MIN_NAME_MATCH:
-            rank = ORIGIN_ORDER.get(attrs.get("origin"), 9)
-            candidates.append((rank, -score, label, attrs["y"], attrs["x"]))
-    if not candidates:
-        seen = list(dict.fromkeys(place_name(r["attrs"]["label"]) for r in response["results"][:5]))
-        hint = f" Closest names found: {', '.join(seen)}." if seen else ""
-        raise RouteError(f"No Swiss place called {name!r}.{hint} Try another spelling.")
-    _, _, label, east, north = min(candidates)
-    return Place(name, label, east, north)
+        score = _similarity(name, label)
+        order = ORIGIN_ORDER.get(attrs.get("origin"), 9)
+        place = Place(name, label, attrs["y"], attrs["x"], attrs.get("origin") == "gg25")
+        found.append((-round(score, 2), order, i, place))
+    return [(-neg, place, order) for neg, order, _, place in sorted(found, key=lambda f: f[:3])]
+
+
+def _swissnames(name: str) -> Place | None:
+    response = cached_json(
+        "geoadmin-names",
+        "GET",
+        FIND,
+        params={
+            "layer": "ch.swisstopo.swissnames3d",
+            "searchField": "name",
+            "searchText": name,
+            "contains": "false",
+            "sr": 2056,
+            "returnGeometry": "true",
+        },
+    )
+    for result in response.get("results", []):
+        points = (result.get("geometry") or {}).get("points")
+        if points:
+            east, north = points[0][:2]
+            return Place(name, result["attributes"].get("name") or name, east, north)
+    return None
+
+
+def _wikidata(name: str) -> Place | None:
+    best = None
+    for p in wikidata.download_places():
+        for title in p.titles.values():
+            score = _similarity(name, title.split(" (")[0])
+            if score >= EXACT_MATCH and (best is None or score > best[0]):
+                best = (score, title, p)
+    if best is None:
+        return None
+    _, title, p = best
+    east, north = geo.wgs84_to_lv95(p.lat, p.lon)
+    return Place(name, title, east, north)
+
+
+def _similarity(a: str, b: str) -> float:
+    return difflib.SequenceMatcher(None, a.casefold().strip(), b.casefold().strip()).ratio()
 
 
 def plan(names: list[str], max_trail: str = "mountain") -> Route:
@@ -157,8 +258,90 @@ def plan(names: list[str], max_trail: str = "mountain") -> Route:
     with store.connect() as conn:
         nodes = [_snap(conn, p, max_rank) for p in places]
         for (a, b), (pa, pb) in zip(pairwise(nodes), pairwise(places), strict=True):
-            _add_leg(conn, route, a, b, pa, pb)
+            _append(route, _path(conn, a, b, max_rank, _box([pa, pb]), set(), pa, pb))
     return route
+
+
+def plan_loop(
+    start_name: str,
+    hours: float | None = None,
+    via_names: list[str] | None = None,
+    max_trail: str = "mountain",
+) -> Route:
+    """A walk that comes back to its start, avoiding walking the same path twice.
+
+    With `via_names`, the loop goes through those places in order. Otherwise it is built
+    to last about `hours`: candidate turnaround points at 35-50 % of the time, one per
+    compass direction, each joined out and back, keeping the loop closest to the target
+    time with the least path walked twice.
+    """
+    if max_trail not in TRAILS:
+        raise RouteError(f"max_trail must be one of {', '.join(TRAILS)}.")
+    if not via_names and not hours:
+        raise RouteError("A loop needs a duration in hours or places to go through.")
+    max_rank = TRAILS[max_trail]
+    start = find_place(start_name)
+    with store.connect() as conn:
+        start_node = _snap(conn, start, max_rank)
+        if via_names:
+            vias = [find_place(n) for n in via_names]
+            places = [start, *vias, start]
+            nodes = [start_node, *(_snap(conn, p, max_rank) for p in vias), start_node]
+            route = Route(places, max_rank, title=_loop_title(start, vias))
+            box = _box(places)
+            for (a, b), (pa, pb) in zip(pairwise(nodes), pairwise(places), strict=True):
+                _append(route, _path(conn, a, b, max_rank, box, set(route.edges), pa, pb))
+            return route
+
+        target_s = hours * 3600
+        box = _box([start], margin=2500 * hours + 2000)
+        best = None
+        for node in _turnaround_candidates(conn, start_node, max_rank, box, target_s):
+            out = _path(conn, start_node, node, max_rank, box, set(), start, start)
+            back = _path(
+                conn, node, start_node, max_rank, box, {r["id"] for r in out}, start, start
+            )
+            route = Route([start, start], max_rank, title=f"Loop from {start.name}")
+            route.target_hours = hours
+            _append(route, out)
+            _append(route, back)
+            score = abs(route.seconds - target_s) / target_s + route.repeated_m / route.length_m
+            if best is None or score < best[0]:
+                best = (score, route)
+        if best is None:
+            raise RouteError(f"No loop of about {hours} h found from {start.name} on these trails.")
+        return best[1]
+
+
+def _loop_title(start: Place, vias: list[Place]) -> str:
+    return f"Loop from {start.name} via {', '.join(p.name for p in vias)}"
+
+
+def _turnaround_candidates(conn, start: int, max_rank: int, box: str, target_s: float) -> list[int]:
+    """Junctions 35-50 % of the target time away, the furthest one per compass direction."""
+    rows = conn.execute(
+        """
+        SELECT d.node, d.agg_cost, ST_X(n.geom) - ST_X(s.geom) AS dx, ST_Y(n.geom) - ST_Y(s.geom) AS dy
+        FROM pgr_drivingDistance(%(edges)s, %(start)s, %(reach)s, directed => true) AS d
+        JOIN trail_nodes n ON n.id = d.node
+        JOIN trail_nodes s ON s.id = %(start)s
+        WHERE d.agg_cost >= %(low)s
+        """,
+        {
+            "edges": _edges_sql(max_rank, box, set()),
+            "start": start,
+            "reach": 0.5 * target_s,
+            "low": 0.35 * target_s,
+        },
+    ).fetchall()
+    best: dict[int, tuple[float, int]] = {}
+    for r in rows:
+        sector = int(
+            (math.degrees(math.atan2(r["dy"], r["dx"])) + 360) % 360 // (360 / LOOP_SECTORS)
+        )
+        if sector not in best or r["agg_cost"] > best[sector][0]:
+            best[sector] = (r["agg_cost"], r["node"])
+    return [node for _, node in best.values()]
 
 
 def _snap(conn, place: Place, max_rank: int) -> int:
@@ -177,40 +360,63 @@ def _snap(conn, place: Place, max_rank: int) -> int:
     return row["id"]
 
 
-def _add_leg(conn, route: Route, start: int, end: int, a: Place, b: Place) -> None:
+def _box(places: list[Place], margin: float | None = None) -> str:
+    """SQL for the area around `places`: routing there only is far faster than nationwide."""
+    es, ns = [p.east for p in places], [p.north for p in places]
+    if margin is None:
+        span = ((max(es) - min(es)) ** 2 + (max(ns) - min(ns)) ** 2) ** 0.5
+        margin = max(SEARCH_MARGIN_M, 0.5 * span)
+    return f"ST_Expand(ST_MakeEnvelope({min(es)}, {min(ns)}, {max(es)}, {max(ns)}, 2056), {margin})"
+
+
+def _edges_sql(max_rank: int, box: str, penalized: set[int]) -> str:
+    cost, reverse = "cost_s", "reverse_cost_s"
+    if penalized:
+        ids = "'{" + ",".join(str(int(i)) for i in sorted(penalized)) + "}'::bigint[]"
+        cost = f"CASE WHEN id = ANY({ids}) THEN cost_s * {REUSE_PENALTY} ELSE cost_s END"
+        reverse = f"CASE WHEN id = ANY({ids}) THEN reverse_cost_s * {REUSE_PENALTY} ELSE reverse_cost_s END"
+    return (
+        f"SELECT id, source, target, {cost} AS cost, {reverse} AS reverse_cost "
+        f"FROM trail_edges WHERE rank <= {max_rank} AND geom && {box}"
+    )
+
+
+def _path(
+    conn, start: int, end: int, max_rank: int, box: str, penalized: set[int], a: Place, b: Place
+) -> list[dict]:
+    """The segments of the quickest path, in walking order."""
     if start == end:
-        return
-    # Route on the trails around the two places only: far faster than the whole country.
-    margin = max(SEARCH_MARGIN_M, 0.5 * ((a.east - b.east) ** 2 + (a.north - b.north) ** 2) ** 0.5)
-    box = (
-        f"ST_Expand(ST_MakeEnvelope({min(a.east, b.east)}, {min(a.north, b.north)}, "
-        f"{max(a.east, b.east)}, {max(a.north, b.north)}, 2056), {margin})"
-    )
-    edges_sql = (
-        "SELECT id, source, target, cost_s AS cost, reverse_cost_s AS reverse_cost "
-        f"FROM trail_edges WHERE rank <= {route.max_rank} AND geom && {box}"
-    )
+        return []
     rows = conn.execute(
         """
-        SELECT p.seq, p.node, e.source, e.rank, e.length_m, e.max_alt_m,
+        SELECT p.seq, p.node, e.id, e.source, e.rank, e.length_m, e.max_alt_m,
                e.ascent_m, e.descent_m, e.cost_s, e.reverse_cost_s,
                ST_AsGeoJSON(e.geom) AS geom
         FROM pgr_dijkstra(%(edges)s, %(start)s, %(end)s, directed => true) AS p
         JOIN trail_edges e ON e.id = p.edge
         ORDER BY p.seq
         """,
-        {"edges": edges_sql, "start": start, "end": end},
+        {"edges": _edges_sql(max_rank, box, penalized), "start": start, "end": end},
     ).fetchall()
     if not rows:
         raise RouteError(
             f"No walkable path from {a.name} to {b.name} on the allowed trails. "
             "Allowing mountain or alpine trails may help."
         )
+    return rows
+
+
+def _append(route: Route, rows: list[dict]) -> None:
+    """Add path segments to the route, in their walking direction."""
+    walked = set(route.edges)
     for r in rows:
         forward = r["node"] == r["source"]
         coords = json.loads(r["geom"])["coordinates"]
         if not forward:
             coords.reverse()
+        if r["id"] in walked:
+            route.repeated_m += r["length_m"]
+        route.edges.append(r["id"])
         route.length_m += r["length_m"]
         route.ascent_m += r["ascent_m"] if forward else r["descent_m"]
         route.descent_m += r["descent_m"] if forward else r["ascent_m"]
@@ -234,9 +440,14 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("places", nargs="+", help="start, optional stops, end")
     parser.add_argument("--max-trail", default="mountain", choices=list(TRAILS))
+    parser.add_argument("--loop", action="store_true", help="come back to the first place")
+    parser.add_argument("--hours", type=float, help="target walking time of a loop")
     args = parser.parse_args(argv)
     try:
-        route = plan(args.places, args.max_trail)
+        if args.loop:
+            route = plan_loop(args.places[0], args.hours, args.places[1:], args.max_trail)
+        else:
+            route = plan(args.places, args.max_trail)
     except RouteError as exc:
         print(exc)
         return 1

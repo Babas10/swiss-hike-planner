@@ -56,6 +56,8 @@ def test_unknown_places_are_rejected_not_guessed(monkeypatch):
         "results": [{"attrs": {"label": "<b>Ziefen (BL)</b>", "origin": "gg25", "y": 1, "x": 2}}]
     }
     monkeypatch.setattr(route, "cached_json", lambda *a, **k: results)
+    monkeypatch.setattr(route, "_swissnames", lambda name: None)
+    monkeypatch.setattr(route, "_wikidata", lambda name: None)
     with pytest.raises(route.RouteError, match="Closest names found: Ziefen"):
         route.find_place("Sefinenfurgge")
 
@@ -75,9 +77,58 @@ def test_typos_still_match(monkeypatch):
         ]
     }
     monkeypatch.setattr(route, "cached_json", lambda *a, **k: results)
+    monkeypatch.setattr(route, "_swissnames", lambda name: None)
+    monkeypatch.setattr(route, "_wikidata", lambda name: None)
     place = route.find_place("Lauterbrunen")
     assert (place.name, place.east, place.north) == (
         "Lauterbrunnen",
         3,
         4,
     )  # the village, not the municipality
+
+
+def test_exact_names_win_over_close_ones(monkeypatch):
+    results = {
+        "results": [
+            {"attrs": {"label": "<b>Elmen</b>", "origin": "gazetteer", "y": 1, "x": 2}},
+            {
+                "attrs": {
+                    "label": "<i>Ort</i> <b>Elm</b> (GL)",
+                    "origin": "gazetteer",
+                    "y": 3,
+                    "x": 4,
+                }
+            },
+            {
+                "attrs": {
+                    "label": "<i>Ort</i> <b>Elm</b> (AR)",
+                    "origin": "gazetteer",
+                    "y": 5,
+                    "x": 6,
+                }
+            },
+        ]
+    }
+    monkeypatch.setattr(route, "cached_json", lambda *a, **k: results)
+    place = route.find_place("Elm")
+    assert (place.east, place.north) == (3, 4)  # exact, and first in swisstopo's order
+
+
+def test_reused_segments_cost_more_on_the_way_back():
+    sql = route._edges_sql(1, "BOX", {7, 9})
+    assert "id = ANY('{7,9}'::bigint[]) THEN cost_s * 4" in sql
+    assert "rank <= 1" in sql
+    assert "CASE" not in route._edges_sql(1, "BOX", set())
+
+
+def test_loop_summary_mentions_paths_walked_twice():
+    start = route.Place("Zürich", "Zürich", 0, 0)
+    loop = route.Route([start, start], 0, length_m=14_700, seconds=10_620, title="Loop from Zürich")
+    loop.meters_by_rank, loop.repeated_m = {0: 14_700}, 7_300
+    assert loop.summary().startswith("Loop from Zürich: 14.7 km")
+    assert loop.summary().endswith("7.3 km of it is walked twice.")
+
+
+def test_loop_needs_hours_or_places():
+    with pytest.raises(route.RouteError, match="duration"):
+        route.plan_loop("Grindelwald")
