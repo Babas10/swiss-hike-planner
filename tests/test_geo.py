@@ -47,3 +47,11 @@ def test_hiking_time_ignores_terrain_spikes():
 
 def test_hiking_time_is_bounded_on_vertical_steps():
     assert geo.hiking_time_min([(0, 500), (1, 1500), (1000, 1500)]) < 600
+
+
+def test_wgs84_to_lv95_round_trips():
+    # Bern, Bundeshaus: the reference point of the Swiss grid is close by.
+    east, north = geo.wgs84_to_lv95(46.94653, 7.44386)
+    assert (east, north) == pytest.approx((2_600_400, 1_199_600), abs=200)
+    lat, lon = geo.lv95_to_wgs84(east, north)
+    assert (lat, lon) == pytest.approx((46.94653, 7.44386), abs=1e-5)

@@ -28,6 +28,23 @@ def lv95_to_wgs84(east: float, north: float) -> Point:
     return lat * 100 / 36, lon * 100 / 36
 
 
+def wgs84_to_lv95(lat: float, lon: float) -> Point:
+    """Convert WGS84 (lat, lon) to Swiss LV95 (east, north), swisstopo's approximate formulas."""
+    phi = (lat * 3600 - 169028.66) / 10000
+    lam = (lon * 3600 - 26782.5) / 10000
+    east = 2_600_072.37 + 211_455.93 * lam - 10_938.51 * lam * phi - 0.36 * lam * phi**2
+    east -= 44.54 * lam**3
+    north = (
+        1_200_147.07
+        + 308_807.95 * phi
+        + 3_745.25 * lam**2
+        + 76.63 * phi**2
+        - 194.56 * lam**2 * phi
+        + 119.79 * phi**3
+    )
+    return east, north
+
+
 def sample(points: Sequence[Point], max_points: int) -> list[Point]:
     """Keep at most `max_points` evenly spaced points, always including the last one."""
     if len(points) <= max_points:
@@ -51,7 +68,12 @@ def elevation_stats(altitudes: Sequence[float]) -> dict[str, int]:
 
 
 def hiking_time_min(profile: Sequence[tuple[float, float]]) -> int:
-    """Estimated walking time in minutes, without breaks, from (distance m, altitude m) points.
+    """Estimated walking time in minutes, without breaks, from (distance m, altitude m) points."""
+    return round(hiking_time_h(profile) * 60)
+
+
+def hiking_time_h(profile: Sequence[tuple[float, float]]) -> float:
+    """Estimated walking time in hours, without breaks, from (distance m, altitude m) points.
 
     Tobler's hiking function, applied segment by segment along the elevation
     profile: speed = 6 * exp(-3.5 * |slope + 0.05|) km/h, which peaks at about
@@ -70,7 +92,7 @@ def hiking_time_min(profile: Sequence[tuple[float, float]]) -> int:
             slope = max(-MAX_SLOPE, min(MAX_SLOPE, (a - start_a) / run_m))
             hours += (run_m / 1000) / (6 * math.exp(-3.5 * abs(slope + 0.05)))
         start_d, start_a = d, a
-    return round(hours * 60)
+    return hours
 
 
 MIN_STRETCH_M = 50
