@@ -1,8 +1,11 @@
-# Local Postgres with the pgvector extension.
+# Local Postgres with pgvector, PostGIS and pgRouting (see db/Containerfile).
 # Start with `podman compose up -d` or `docker compose up -d`.
 services:
   db:
-    image: docker.io/pgvector/pgvector:pg17
+    build:
+      context: db
+      dockerfile: Containerfile
+    image: localhost/swiss-hike-db:pg17
     environment:
       POSTGRES_USER: hike
       POSTGRES_PASSWORD: hike
