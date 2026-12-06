@@ -75,7 +75,7 @@ forecast in the region*. Each run records:
 - [x] Trail data ingestion
 - [ ] Semantic search over the index
 - [x] Train connection tool
-- [ ] Weather and daylight tools
+- [x] Weather and daylight tools
 - [ ] Agent loop
 - [ ] Evaluation suite and results table
 - [ ] Optional: expose the tools as an MCP server
@@ -86,6 +86,7 @@ forecast in the region*. Each run records:
   [geo.admin.ch](https://www.geo.admin.ch) (Swiss open government data)
 - Article extracts: [Wikipedia](https://www.wikipedia.org), CC BY-SA 4.0
 - Train connections: [transport.opendata.ch](https://transport.opendata.ch)
+- Weather, snow and daylight: [Open-Meteo](https://open-meteo.com), CC BY 4.0
 
 Downloaded data stays local (`data/` is git-ignored) and each source's terms of use apply to it.
 Route descriptions from SwitzerlandMobility are copyrighted and are not used.
