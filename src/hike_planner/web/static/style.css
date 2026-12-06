@@ -200,3 +200,7 @@ select, input {
   .elevation { height: 160px; bottom: 20px; }
   .legend { display: none; }
 }
+
+/* Chrome draws a focus rectangle around a clicked line (Leaflet 1.9); keep it for keyboards only. */
+.leaflet-container .leaflet-interactive:focus { outline: none; }
+.leaflet-container .leaflet-marker-icon:focus-visible .pin { outline: 3px solid var(--hike); outline-offset: 2px; }
