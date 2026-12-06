@@ -1,0 +1,17 @@
+# Local Postgres with the pgvector extension.
+# Start with `podman compose up -d` or `docker compose up -d`.
+services:
+  db:
+    image: docker.io/pgvector/pgvector:pg17
+    environment:
+      POSTGRES_USER: hike
+      POSTGRES_PASSWORD: hike
+      POSTGRES_DB: hike
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./sql/schema.sql:/docker-entrypoint-initdb.d/01-schema.sql:ro
+
+volumes:
+  pgdata:

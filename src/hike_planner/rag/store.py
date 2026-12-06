@@ -1,0 +1,124 @@
+"""Postgres + pgvector storage for route records and their embeddings."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+import psycopg
+from pgvector.psycopg import register_vector
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from hike_planner.config import DATABASE_URL, ROOT
+
+SCHEMA = ROOT / "sql" / "schema.sql"
+
+COLUMNS = [
+    "id",
+    "route_number",
+    "title",
+    "canton",
+    "distance_km",
+    "ascent_m",
+    "descent_m",
+    "min_alt_m",
+    "max_alt_m",
+    "hiking_time_min",
+    "start_lat",
+    "start_lon",
+    "end_lat",
+    "end_lon",
+    "places",
+    "card",
+    "source_url",
+]
+
+
+def connect() -> psycopg.Connection:
+    conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
+    register_vector(conn)
+    return conn
+
+
+def init_schema(conn: psycopg.Connection, schema: Path = SCHEMA) -> None:
+    conn.execute(schema.read_text())
+    conn.commit()
+
+
+def upsert_routes(conn: psycopg.Connection, rows: Iterable[dict]) -> int:
+    placeholders = ", ".join(f"%({c})s" for c in COLUMNS)
+    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in COLUMNS if c != "id")
+    sql = (
+        f"INSERT INTO routes ({', '.join(COLUMNS)}) VALUES ({placeholders}) "
+        f"ON CONFLICT (id) DO UPDATE SET {updates}, "
+        # The card changed, so its old embedding no longer matches it.
+        "embedding = CASE WHEN routes.card = EXCLUDED.card THEN routes.embedding END"
+    )
+    count = 0
+    with conn.cursor() as cur:
+        for row in rows:
+            cur.execute(sql, {**row, "places": Jsonb(row["places"])})
+            count += 1
+    conn.commit()
+    return count
+
+
+def routes_missing_embeddings(conn: psycopg.Connection) -> list[dict]:
+    return conn.execute(
+        "SELECT id, card FROM routes WHERE embedding IS NULL ORDER BY id"
+    ).fetchall()
+
+
+def save_embeddings(conn: psycopg.Connection, items: list[tuple[str, list[float]]]) -> None:
+    with conn.cursor() as cur:
+        cur.executemany(
+            "UPDATE routes SET embedding = %s WHERE id = %s",
+            [(np.array(vector, dtype=np.float32), route_id) for route_id, vector in items],
+        )
+    conn.commit()
+
+
+@dataclass
+class Filters:
+    """Hard constraints applied in SQL before ranking by similarity."""
+
+    max_hiking_time_min: int | None = None
+    min_hiking_time_min: int | None = None
+    max_ascent_m: int | None = None
+    max_altitude_m: int | None = None
+    cantons: list[str] | None = None
+
+
+def search(
+    conn: psycopg.Connection, query_vector: list[float], filters: Filters, limit: int = 5
+) -> list[dict]:
+    where = ["embedding IS NOT NULL"]
+    params: dict = {"q": np.array(query_vector, dtype=np.float32), "limit": limit}
+    if filters.max_hiking_time_min is not None:
+        where.append("hiking_time_min <= %(max_time)s")
+        params["max_time"] = filters.max_hiking_time_min
+    if filters.min_hiking_time_min is not None:
+        where.append("hiking_time_min >= %(min_time)s")
+        params["min_time"] = filters.min_hiking_time_min
+    if filters.max_ascent_m is not None:
+        where.append("ascent_m <= %(max_ascent)s")
+        params["max_ascent"] = filters.max_ascent_m
+    if filters.max_altitude_m is not None:
+        where.append("max_alt_m <= %(max_alt)s")
+        params["max_alt"] = filters.max_altitude_m
+    if filters.cantons:
+        where.append("canton = ANY(%(cantons)s)")
+        params["cantons"] = [c.upper() for c in filters.cantons]
+
+    sql = (
+        "SELECT id, title, canton, distance_km, ascent_m, descent_m, max_alt_m, hiking_time_min, "
+        "start_lat, start_lon, end_lat, end_lon, card, source_url, "
+        "1 - (embedding <=> %(q)s) AS similarity "
+        f"FROM routes WHERE {' AND '.join(where)} "
+        "ORDER BY embedding <=> %(q)s LIMIT %(limit)s"
+    )
+    return conn.execute(sql, params).fetchall()
