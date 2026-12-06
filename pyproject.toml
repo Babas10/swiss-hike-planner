@@ -18,6 +18,7 @@ dependencies = [
 [project.scripts]
 hike-ingest = "hike_planner.rag.ingest:main"
 hike-search = "hike_planner.rag.search:main"
+hike-plan = "hike_planner.agent:main"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
