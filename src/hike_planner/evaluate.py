@@ -25,7 +25,7 @@ import json
 import re
 import tomllib
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime
+from datetime import date, datetime, time
 from pathlib import Path
 
 from hike_planner import agent, geo
@@ -33,14 +33,12 @@ from hike_planner.config import ROOT
 from hike_planner.network import route as network
 from hike_planner.rag import store
 from hike_planner.tools import trains
+from hike_planner.web import views
 
+FIRST_NEAR_KM = 5
+MARGIN_WORDS = ("margin", "spare", "left", "buffer", "de marge", "puffer")
 CASES = ROOT / "evals" / "cases"
 RESULTS = ROOT / "evals" / "results"
-HARDER_TRAILS = {
-    "hiking": ("mountain trail (red-white)", "alpine trail (blue-white)"),
-    "mountain": ("alpine trail (blue-white)",),
-    "alpine": (),
-}
 
 
 @dataclass
@@ -63,6 +61,9 @@ class Case:
     loop: bool = False  # every option ends where it starts
     max_trail: str | None = None  # hiking / mountain: no harder trail type on the card
     includes: list[str] = field(default_factory=list)  # one option passes all these places
+    first_starts_near: str | None = None  # the first option starts within 5 km of this
+    first_ends_near: list[str] = field(default_factory=list)  # ... and ends near one of these
+    back_by: str | None = None  # "18:00": back at travel_from by then (real timetable)
 
     @classmethod
     def load(cls, path: Path) -> Case:
@@ -132,10 +133,14 @@ def check_option(case: Case, option: dict, route: dict, travel_min: int | None) 
         if gap > 1:
             failures.append(f"not a loop: ends {gap:.1f} km from the start")
     if case.max_trail:
-        card = route.get("card", "")
-        harder = [t for t in HARDER_TRAILS[case.max_trail] if t in card]
+        allowed = network.TRAILS[case.max_trail]
+        trails = route.get("trails") or {}
+        harder = {int(r): m for r, m in trails.items() if int(r) > allowed and m >= 100}
         if harder:
-            failures.append(f"uses {', '.join(harder)}")
+            used = ", ".join(
+                f"{network.TRAIL_LABELS[r]} {m / 1000:.1f} km" for r, m in sorted(harder.items())
+            )
+            failures.append(f"uses {used}")
     checked, wrong = check_facts(option.get("why", ""), route, travel_min)
     return OptionCheck(
         option["id"], option["title"], option.get("why", ""), failures, checked, wrong
@@ -161,9 +166,12 @@ def check_facts(text: str, route: dict, travel_min: int | None) -> tuple[int, li
         int(n.replace(",", "").replace("’", "").replace("'", ""))
         for n in re.findall(rf"({_NUMBER})\s?m\b", card)
     }
-    known_km = {float(route["distance_km"])} | {
-        float(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s?km", card)
-    }
+    trail_km = {m / 1000 for m in (route.get("trails") or {}).values()}
+    known_km = (
+        trail_km
+        | {float(route["distance_km"]), float(route.get("repeated_km") or 0)}
+        | {float(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s?km", card)}
+    )
     known_m |= {round(km * 1000) for km in known_km if km < 5}  # "0.2 km" said as "200 m"
     known_min = {route["hiking_time_min"]} | ({travel_min} if travel_min else set())
     checked, wrong = 0, []
@@ -180,6 +188,9 @@ def check_facts(text: str, route: dict, travel_min: int | None) -> tuple[int, li
         if not any(abs(value - k) <= max(0.3, 0.03 * k) for k in known_km):
             wrong.append(match.group(0))
     for match in FACT_PATTERNS["duration"].finditer(text):
+        after = text[match.end() : match.end() + 25].casefold()
+        if any(word in after for word in MARGIN_WORDS):  # "5h50 margin": arithmetic, not data
+            continue
         if match.group(3):  # "5 h", "about 6 hours": rounded, accept within 45 min
             value, tolerance = round(float(match.group(3).replace(",", ".")) * 60), 45
         else:
@@ -188,6 +199,45 @@ def check_facts(text: str, route: dict, travel_min: int | None) -> tuple[int, li
         if not any(abs(value - k) <= tolerance for k in known_min):
             wrong.append(match.group(0))
     return checked, wrong
+
+
+def check_first_option(case: Case, option: dict) -> list[str]:
+    """The hiker's own start (and finish) must come first, not an alternative."""
+    failures = []
+    start = (option["start_lat"], option["start_lon"])
+    km = distance_km(place_lat_lon(case.first_starts_near), start)
+    if km > FIRST_NEAR_KM:
+        failures.append(f"first option starts {km:.0f} km from {case.first_starts_near}")
+    if case.first_ends_near:
+        end = (option["end_lat"], option["end_lon"])
+        nearest = min(distance_km(place_lat_lon(p), end) for p in case.first_ends_near)
+        if nearest > FIRST_NEAR_KM:
+            places = " or ".join(case.first_ends_near)
+            failures.append(f"first option ends {nearest:.0f} km from {places}")
+    return failures
+
+
+def mentions_time(text: str, hhmm: str) -> bool:
+    """Whether `text` refers to a time of day: "18:00", "18h", "6pm", "6 pm"."""
+    hour = int(hhmm.split(":")[0])
+    pattern = rf"\b({hhmm}|{hour}\s?h\b|{hour % 12 or 12}\s?(pm|p\.m\.))"
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def check_back_by(case: Case, route_id: str, day: str | None) -> list[str]:
+    """Leaving after 06:00, the first train home after the hike arrives by `back_by`."""
+    if not day:
+        return ["no date to check the way back"]
+    try:
+        trip = views.trip(route_id, case.travel_from, date.fromisoformat(day), time(6, 0))
+    except views.NotFound as exc:
+        return [str(exc)]
+    if not trip["return"]:
+        return [f"no connection back to {case.travel_from} that day"]
+    home = datetime.fromisoformat(trip["return"][0]["arrival"]).strftime("%H:%M")
+    if home > case.back_by:
+        return [f"back in {case.travel_from} at {home}, after {case.back_by}"]
+    return []
 
 
 def canton_at(lat: float, lon: float) -> str | None:
@@ -241,7 +291,13 @@ def run_case(case: Case, model: str) -> CaseResult:
                 travel = option.get("travel_min") or trains.travel_minutes(
                     case.travel_from, route["start_lat"], route["start_lon"]
                 )
-            checks.append(check_option(case, option, route, travel))
+            check = check_option(case, option, route, travel)
+            if case.back_by:
+                late = check_back_by(case, option["id"], presented.get("day"))
+                # Showing a late option is fine if its explanation says it misses the time.
+                if late and not mentions_time(option.get("why", ""), case.back_by):
+                    check.failures += late
+            checks.append(check)
     if len(options) < case.min_options:
         case_failures.append(f"{len(options)} options < {case.min_options}")
     if case.includes:
@@ -252,6 +308,8 @@ def run_case(case: Case, model: str) -> CaseResult:
 
         if not any(covers(o) for o in options):
             case_failures.append(f"no option goes through {' and '.join(case.includes)}")
+    if options and case.first_starts_near:
+        case_failures += check_first_option(case, options[0])
     passed = not case_failures and all(not c.failures and not c.wrong_facts for c in checks)
     return CaseResult(
         case.id,

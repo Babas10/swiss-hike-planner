@@ -1,0 +1,8 @@
+# The hiker names the start and two possible finishes: those come first. No fixed
+# "today": "next Wednesday" resolves to a real date, so the trains can be checked.
+question = "I would like to do a hike next Wednesday. Ideally starting in Lauterbrunnen and stop either in Griesalp or at the Oeschinensee. We need to be back at Bern train station at 6pm."
+min_options = 2
+first_starts_near = "Lauterbrunnen"
+first_ends_near = ["Griesalp", "Oeschinensee"]
+travel_from = "Bern"
+back_by = "18:00"

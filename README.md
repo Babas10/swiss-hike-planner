@@ -141,18 +141,28 @@ A case passes when every option meets every constraint and no figure is wrong.
 hike-eval --model deepseek/deepseek-v4.1-flash-1017 --model claude-haiku-5-5 -v
 ```
 
-First results (12 cases, December 2026):
+Results (December 2026), before and after the fixes the first run pointed to:
 
-| Model | Cases passed | Options within constraints | Figures not in the data | Median time | Cost (12 cases) |
-|---|---|---|---|---|---|
-| DeepSeek V4.1 Flash | 10/12 | 51/53 | 0/121 | 14 s | $0.016 |
-| Claude Haiku 5.5 | 8/12 | 40/41 | 4/125 | 9 s | $0.024 |
+| Model | Run | Cases passed | Options within constraints | Figures not in the data | Median time | Cost (all cases) |
+|---|---|---|---|---|---|---|
+| DeepSeek V4.1 Flash | first, 12 cases | 10/12 | 51/53 | 0/121 | 14 s | $0.016 |
+| Claude Haiku 5.5 | first, 12 cases | 8/12 | 40/41 | 4/125 | 9 s | $0.024 |
+| DeepSeek V4.1 Flash | after fixes, 13 cases | 10/13 | 56/56 | 3/145 | 12 s | $0.031 |
+| Claude Haiku 5.5 | after fixes, 13 cases | 10/13 | 45/45 | 2/161 | 8 s | $0.028 |
 
-What it found:
-- Both models offered a generated hike with a red-white section to parents who asked for
-  yellow paths only: the trail types are on the card, but the search cannot filter them.
-- Loops: models picked one-way hikes or too few options when asked for a round trip.
-- One loop request ran for 20 minutes: the loop router needs a query timeout.
+What the first run found, and what changed:
+- A generated hike with a red-white section was offered to parents who asked for yellow
+  paths only. Every route now records its trail types (overlaid on the network), and
+  `search_routes` takes a hard `max_trail` limit.
+- Loop requests got one-way hikes. `plan_loop` now returns up to three loops in
+  different directions, and the search can ask for round trips only.
+- One request ran for 20 minutes: a stuck API request under the SDK's default
+  10-minute timeout, retried. Requests now time out after 90 s, routing queries after 20 s.
+- A hiker who named a start (Lauterbrunnen) got other starts first. The search now takes
+  `start_near` / `end_near`, and the eval checks that the first option starts there and
+  that the hiker is back home in time (real timetable).
+- Custom routes with the same name could overwrite each other; their id now comes from
+  the path.
 
 ## Roadmap
 
