@@ -20,6 +20,7 @@ import asyncio
 import json
 import logging
 import os
+import secrets
 import threading
 from datetime import date, time
 from pathlib import Path
@@ -27,7 +28,7 @@ from typing import Annotated
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -64,15 +65,40 @@ def models() -> list[dict]:
     ]
 
 
-def _visitor(request: Request) -> str:
-    # Behind the OpenShift router, uvicorn's --proxy-headers puts the real address here.
-    return limits.visitor_id(request.client.host if request.client else "unknown")
+VISITOR_COOKIE = "hikerli_visitor"
+
+
+def _visitor(request: Request) -> str | None:
+    """A browser's anonymous id, from its visitor cookie (None if it has none yet).
+
+    Not the IP address: behind the cluster's load balancer every visitor arrives from
+    the same address. Clearing cookies resets a visitor's questions; the daily budget
+    still caps the spend.
+    """
+    token = request.cookies.get(VISITOR_COOKIE, "")
+    return limits.visitor_id(token) if 16 <= len(token) <= 64 else None
 
 
 @app.get("/api/quota")
-async def quota(request: Request) -> dict:
-    left = await run_in_threadpool(limits.quota, _visitor(request))
-    return {"left": left.left, "per_day": limits.QUESTIONS_PER_DAY if limits.ENABLED else None}
+async def quota(request: Request) -> JSONResponse:
+    visitor, token = _visitor(request), None
+    if visitor is None:  # first visit: hand out an id
+        token = secrets.token_urlsafe(24)
+        visitor = limits.visitor_id(token)
+    left = await run_in_threadpool(limits.quota, visitor)
+    response = JSONResponse(
+        {"left": left.left, "per_day": limits.QUESTIONS_PER_DAY if limits.ENABLED else None}
+    )
+    if token:
+        response.set_cookie(
+            VISITOR_COOKIE,
+            token,
+            max_age=400 * 24 * 3600,
+            httponly=True,
+            samesite="strict",
+            secure=request.url.scheme == "https",
+        )
+    return response
 
 
 @app.post("/api/options")
@@ -80,6 +106,8 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
     if request.model not in agent.MODELS or request.model not in PUBLIC_MODELS:
         raise HTTPException(400, f"Unknown model {request.model!r}")
     visitor = _visitor(http)
+    if visitor is None:
+        raise HTTPException(400, "Please reload the page and ask again.")
     try:
         left = await run_in_threadpool(limits.take, visitor)
     except limits.LimitReached as exc:
