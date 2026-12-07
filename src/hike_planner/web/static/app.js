@@ -35,53 +35,70 @@ const state = {
   selected: null,    // route id
   details: {},       // route id -> /api/routes response
   trips: {},         // route id -> { data, out, back } selected connection indexes
+  travel: "transit", // or "car": then the cards offer directions instead of connections
 };
 
 // ---------- prompt ----------
 
-document.querySelectorAll(".chip").forEach((chip) =>
-  chip.addEventListener("click", () => { $("question").value = chip.textContent; $("question").focus(); })
-);
+$("day").value = nextSaturday();
+$("day").min = new Date().toISOString().slice(0, 10);
+
+const picked = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
+
+// The form's choices become a precise request: the agent maps each sentence onto its
+// search filters (travel_from, max_travel_hours, cantons, ascent, walking time).
+function composeQuestion() {
+  const from = $("from").value.trim();
+  const reach = $("reach").value;
+  const day = $("day").value;
+  const car = picked("travel") === "car";
+  const parts = [`A day hike on ${formatDay(day)} (${day}).`];
+  if (car) {
+    parts.push(`Going by car from ${from}: the hike must be a loop that ends where it starts, where the car is parked. ` +
+      "Official routes are mostly one-way: search once with shape round_trip, and if few match, build loops with plan_loop.");
+    if (reach) parts.push(`Keep the start within about ${reach} h drive of ${from}; as a stand-in use travel_from "${from}" with max_travel_hours ${+reach * 1.5}.`);
+  } else {
+    parts.push(`Going by public transport from ${from}, so start and end must be near a stop.`);
+    if (reach) parts.push(`The start must be at most ${reach} h by public transport from ${from} (travel_from "${from}", max_travel_hours ${reach}).`);
+  }
+  if ($("canton").value) parts.push(`Only in canton ${$("canton").value}.`);
+  parts.push({
+    easy: "Easy: about 200 m of climbing, at most 400 m.",
+    medium: "Medium: 500 to 1000 m of climbing.",
+    hard: "Hard: more than 1000 m of climbing.",
+  }[picked("level")]);
+  const hours = { short: "under 2 hours", half: "2 to 4 hours", long: "4 to 6 hours" }[picked("hours")];
+  if (hours) parts.push(`Walking time ${hours}.`);
+  const extra = $("question").value.trim();
+  if (extra) parts.push(`Other wishes: "${extra}"`);
+  return parts.join(" ");
+}
 $("question").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); }
 });
 
-loadModels();
 loadQuota();
 async function loadQuota() {
   try { showQuota((await (await fetch("/api/quota")).json()).left); } catch { /* not essential */ }
 }
 function showQuota(left) {
   if (left === null || left === undefined) return;
-  $("quota").textContent = left === 1 ? "1 question left today" : `${left} questions left today`;
+  $("quota").textContent = left === 0 ? "No questions left today, come back tomorrow"
+    : left === 1 ? "1 question left today" : `${left} questions left today`;
   $("quota").hidden = false;
 }
-async function loadModels() {
-  const models = await (await fetch("/api/models")).json();
-  let saved = null;
-  try { saved = localStorage.getItem("model"); } catch { /* storage may be blocked */ }
-  for (const m of models) {
-    const opt = new Option(m.available ? m.name : `${m.name} (needs OPENROUTER_API_KEY)`, m.id);
-    opt.disabled = !m.available;
-    $("model").add(opt);
-  }
-  if (saved && models.some((m) => m.id === saved && m.available)) $("model").value = saved;
-}
-$("model").addEventListener("change", () => {
-  try { localStorage.setItem("model", $("model").value); } catch { /* ignore */ }
-});
 
 $("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
-  const question = $("question").value.trim();
-  if (!question) return;
+  const question = composeQuestion();
   document.body.className = "explore";
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
+  Object.assign(state, { travel: picked("travel"), origin: $("from").value.trim(), day: $("day").value });
   $("submit").disabled = true;
   setStatus("Reading your request", true);
   try {
-    await streamEvents("/api/options", { question, model: $("model").value }, handleEvent);
+    await streamEvents("/api/options", { question }, handleEvent);
   } catch (err) {
     showError(err.message);
   } finally {
@@ -130,7 +147,7 @@ function handleEvent(name, data) {
     setStatus("Found routes, choosing the best", true);
   } else if (name === "options") {
     state.picked = true;
-    state.origin = data.origin;
+    state.origin ||= data.origin; // the form's place, not the agent's wording of it
     state.day = data.day;
     state.routes = data.options;
     renderCards();
@@ -206,10 +223,10 @@ function renderCards() {
 
 function statsHtml(r) {
   return `<span><b>${r.distance_km}</b> km</span>` +
-    `<span>↗ <b>${r.ascent_m}</b> m ↘ <b>${r.descent_m}</b> m</span>` +
+    `<span><b>+${r.ascent_m}</b> m / <b>−${r.descent_m}</b> m</span>` +
     `<span>⏱ <b>${duration(r.hiking_time_min)}</b></span>` +
-    `<span>▲ <b>${r.max_alt_m}</b> m</span>` +
-    (r.travel_min ? `<span title="Public transport, Saturday morning">🚆 <b>${duration(r.travel_min)}</b> from ${esc(r.travel_from)}</span>` : "") +
+    `<span>highest <b>${r.max_alt_m}</b> m</span>` +
+    (r.travel_min ? `<span title="Public transport, Saturday morning"><b>${duration(r.travel_min)}</b> from ${esc(r.travel_from)}</span>` : "") +
     trailsHtml(r.trails);
 }
 
@@ -269,23 +286,39 @@ function renderCardBody(body, d) {
     ${weather}
     <div class="actions">
       <button type="button" class="secondary" data-action="elevation">Elevation profile</button>
-      ${/^https:\/\//.test(d.source_url || "") ? `<a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route ↗</a>` : `<span class="trip-note">Built on the marked trail network</span>`}
+      ${/^https:\/\//.test(d.source_url || "") ? `<a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route</a>` : `<span class="trip-note">Built on the marked trail network</span>`}
     </div>
     <h3>Getting there</h3>
-    <form class="trip-form">
+    ${state.travel === "car" ? carDirections(d) : `<form class="trip-form">
       <label class="from">From <input name="origin" required placeholder="e.g. Zürich HB" value="${esc(state.origin || "")}"></label>
       <label>Date <input name="day" type="date" required value="${state.day || nextSaturday()}"></label>
       <label>Leave after <input name="time" type="time" required value="08:00"></label>
       <button type="submit" class="secondary primary">Find connections</button>
     </form>
-    <div class="trip"></div>`;
+    <div class="trip"></div>`}`;
   body.querySelector('[data-action="elevation"]').addEventListener("click", () => showElevation(d));
-  body.querySelector(".trip-form").addEventListener("submit", (e) => {
+  body.querySelector(".trip-form")?.addEventListener("submit", (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     findTrip(d, body.querySelector(".trip"), f.get("origin"), f.get("day"), f.get("time"));
   });
   if (state.trips[d.id]) renderTrip(d, body.querySelector(".trip"));
+}
+
+// By car: a directions link to the start, and a warning if the hike ends elsewhere.
+function carDirections(d) {
+  const start = d.profile[0], end = d.profile.at(-1);
+  const apart = distanceKm(start[2], start[3], end[2], end[3]);
+  const url = "https://www.google.com/maps/dir/?api=1&travelmode=driving" +
+    `&origin=${encodeURIComponent(state.origin || "")}&destination=${start[2]},${start[3]}`;
+  return `<p class="trip-note">Park near the start${d.start_stop ? ` (by ${esc(d.start_stop.name)})` : ""}.</p>
+    ${apart > 0.5 ? `<p class="trip-note warn">This hike ends ${apart.toFixed(1)} km from where it starts: you'd need a bus or train back to the car.</p>` : ""}
+    <div class="actions"><a href="${url}" target="_blank" rel="noopener">Directions to the start</a></div>`;
+}
+
+function distanceKm(lat1, lon1, lat2, lon2) {
+  const r = Math.PI / 180, x = (lon2 - lon1) * r * Math.cos((lat1 + lat2) / 2 * r), y = (lat2 - lat1) * r;
+  return Math.hypot(x, y) * 6371;
 }
 
 // ---------- route on the map ----------
@@ -335,7 +368,7 @@ function hideElevation() {
 function showElevation(d) {
   $("elevation").hidden = false;
   $("elevation-title").textContent =
-    `${d.title} · ${d.distance_km} km · ↗ ${d.ascent_m} m ↘ ${d.descent_m} m · ${duration(d.hiking_time_min)}`;
+    `${d.title} · ${d.distance_km} km · +${d.ascent_m} m / −${d.descent_m} m · ${duration(d.hiking_time_min)}`;
   drawChart(d.profile);
   fit(routeBounds());
 }
@@ -432,8 +465,8 @@ function renderTrip(d, box) {
         <span class="conn-legs">${c.legs.map(legHtml).join("")}</span>
       </button></li>`).join("")}</ul>`;
   box.innerHTML = `
-    <p class="trip-note">To the start at <b>${esc(data.start_stop.name)}</b></p>${list(data.outbound, "out")}
-    <p class="trip-note">Back from <b>${esc(data.end_stop.name)}</b>, after finishing around
+    <p class="trip-note">To <b>${esc(data.start_stop.name)}</b>${walkNote(data.start_stop, "to the start of the hike")}</p>${list(data.outbound, "out")}
+    <p class="trip-note">Back from <b>${esc(data.end_stop.name)}</b>${walkNote(data.end_stop, "from the end of the hike")}, after finishing around
       <b>${hhmm(data.expected_finish)}</b> (${duration(data.hike_min)} with breaks)</p>
     ${data.return.length ? list(data.return, "back") : `<p class="trip-note">No connections back found.</p>`}`;
   box.querySelectorAll(".conn").forEach((button) =>
@@ -442,26 +475,36 @@ function renderTrip(d, box) {
       renderTrip(d, box);
     })
   );
-  drawTrip(data.outbound[t.out], data.return[t.back]);
+  drawTrip(data.outbound[t.out], data.return[t.back], data);
+}
+
+function walkNote(stop, where) {
+  return stop.walk_min ? `, then a ${duration(stop.walk_min)} walk ${where}` : "";
 }
 
 function legHtml(l) {
   return `<span class="leg"><span>${hhmm(l.departure)}</span><span class="badge ${mode(l.line)}">${esc(l.line)}</span><span>${esc(l.from_stop)} → ${esc(l.to_stop)} ${hhmm(l.arrival)}</span></span>`;
 }
 
-function drawTrip(outbound, back) {
+function drawTrip(outbound, back, data) {
   tripLayer.clearLayers();
   drawConnection(back, true); // underneath, so the way there stays on top where they share track
   drawConnection(outbound, false);
+  // The walks between the stops and the hike, along the trails.
+  for (const [stop, text] of [[data.start_stop, "to the start"], [data.end_stop, "from the end"]]) {
+    if (stop.path?.length >= 2) {
+      tripLayer.addLayer(L.polyline(stop.path, { color: COLORS.hike, weight: 3, opacity: 0.8, dashArray: "2 7" })
+        .bindTooltip(esc(`${duration(stop.walk_min)} walk ${text} of the hike`), { sticky: true }));
+    }
+  }
+  stopMarkers([{ c: outbound, back: false }, { c: back, back: true }], data);
   fit(routeBounds(), 13);
 }
 
-// The way there is solid, the way back dashed and lighter; arrows show the direction
-// and white dots mark where to board, with the time and line on hover.
+// The way there is solid, the way back dashed and lighter; arrows show the direction.
 function drawConnection(c, back) {
   if (!c) return;
-  const rides = c.legs.filter((l) => l.path.length >= 2);
-  for (const leg of rides) {
+  for (const leg of c.legs.filter((l) => l.path.length >= 2)) {
     const kind = mode(leg.line);
     const color = COLORS[kind];
     const ride = kind === "walk" ? "Walk" : leg.line;
@@ -470,17 +513,58 @@ function drawConnection(c, back) {
       color, weight: kind === "walk" ? 3 : 4, opacity: back ? 0.65 : 0.95,
       dashArray: kind === "walk" ? "4 6" : back ? "10 8" : null,
     }).bindTooltip(tip, { sticky: true }));
-    if (kind === "walk") continue;
-    addArrows(leg.path, color, back);
-    tripLayer.addLayer(stopDot(leg.path[0], color, `${hhmm(leg.departure)} ${leg.from_stop} · ${leg.line}`));
+    if (kind !== "walk") addArrows(leg.path, color, back);
   }
-  const last = rides.at(-1);
-  if (last) tripLayer.addLayer(stopDot(last.path.at(-1), COLORS[mode(last.line)], `${hhmm(last.arrival)} ${last.to_stop}`));
 }
 
-function stopDot(latlng, color, text) {
-  return L.circleMarker(latlng, { radius: 5, color, weight: 2, fillColor: "#fff", fillOpacity: 1 })
-    .bindTooltip(esc(text), { direction: "top", offset: [0, -6] });
+// One marker per stop where something happens: where to board, change and get off,
+// with the time, the line and its direction, and the platform. A stop used both ways
+// (the home station, say) lists the way there and the way back in one tooltip.
+function stopMarkers(trips, data) {
+  const finish = data.expected_finish;
+  const stops = new Map();
+  const add = (name, latlng, line, text) => {
+    if (!stops.has(name)) stops.set(name, { latlng, line, notes: [] });
+    stops.get(name).notes.push(text);
+  };
+  const platform = (p) => (p ? `, platform ${esc(p)}` : "");
+  const board = (leg) => `<b>${hhmm(leg.departure)}</b> board ${esc(leg.line)}` +
+    (leg.towards ? ` towards ${esc(leg.towards)}` : "") + platform(leg.from_platform);
+  for (const { c, back } of trips) {
+    if (!c) continue;
+    const way = back ? "Back" : "There";
+    const rides = c.legs.filter((l) => l.line !== "walk" && l.path.length >= 2);
+    rides.forEach((leg, i) => {
+      const prev = rides[i - 1], next = rides[i + 1];
+      if (prev && prev.to_stop === leg.from_stop) {
+        add(leg.from_stop, leg.path[0], leg.line, `${way}: change: arrive ${hhmm(prev.arrival)} (${esc(prev.line)})` +
+          `${platform(prev.to_platform)}, then ${board(leg)}`);
+      } else {
+        const first = i === 0
+          ? (back ? `hike ends around ${hhmm(finish)}${data.end_stop.walk_min ? `, ${duration(data.end_stop.walk_min)} walk here` : ""}, ` : "start, ")
+          : "";
+        add(leg.from_stop, leg.path[0], leg.line, `${way}: ${first}${board(leg)}`);
+      }
+      if (!next || next.from_stop !== leg.to_stop) {
+        const then = !next
+          ? (back ? ", you're back" : data.start_stop.walk_min ? `, ${duration(data.start_stop.walk_min)} walk to the start of the hike` : ", start walking")
+          : `, walk to ${esc(next.from_stop)}`;
+        add(leg.to_stop, leg.path.at(-1), leg.line,
+          `${way}: <b>${hhmm(leg.arrival)}</b> get off${platform(leg.to_platform)}${then}`);
+      }
+    });
+  }
+  for (const [name, stop] of stops) {
+    tripLayer.addLayer(L.marker(stop.latlng, {
+      icon: L.divIcon({
+        className: "", iconSize: [24, 24],
+        html: `<span class="stop-pulse ${mode(stop.line)}"></span>`,
+      }),
+      title: name,
+    }).bindTooltip(`<b>${esc(name)}</b><br>${stop.notes.join("<br>")}`, {
+      direction: "top", offset: [0, -12], className: "stop-tip",
+    }));
+  }
 }
 
 // Arrowheads spread along a leg, about one per 10 km (at least one, at most eight).

@@ -122,6 +122,21 @@ the rest of the catalogue ahead of time, with no model involved:
    swissNAMES3D, Wikipedia intros, trail types), is embedded with Voyage, and stored in
    the same `routes` table. `search_routes` searches both at once.
 
+## Getting to the start
+
+Official stages start at huts and passes as often as at stations. The stop the trip
+view uses is the one with the quickest walk along the marked trails (`network/access.py`,
+one `pgr_dijkstraCost` over the 25 stops within 5 km), not the one closest as the crow
+flies, which in the mountains can be across a ridge. The walk is drawn on the map and
+added to the times: the way back is searched from when you reach the stop at the end.
+A stop within 400 m of the trailhead is used directly.
+
+The page asks in a structured way (public transport or car, where from and how far,
+canton, climb: easy ~200 m, medium 500–1000 m, hard 1000 m+, walking time), plus free
+text for the rest. The choices become plain sentences that name the search filters, so
+the agent applies them exactly. By car, hikes must be loops back to the car, and the
+cards give directions instead of connections.
+
 ## Evaluation
 
 `hike-eval` runs the agent on the requests in `evals/cases/` (one TOML file each: a
@@ -169,10 +184,11 @@ What the first run found, and what changed:
 
 ## Safeguards for the public site
 
-- **Spending**: each visitor may ask 3 questions a day, and all visitors together may
+- **Spending**: each visitor (browser) may ask 1 question a day, and all visitors together may
   spend $0.60 a day on models (both configurable). Counts live in Postgres, keyed by a
-  hash of the visitor's address. Failed runs give the question back. Only the models
-  listed in `HIKE_MODELS` are offered.
+  hash of an anonymous browser cookie (behind the cluster's load balancer every visitor
+  shares one address). Failed runs give the question back. One model answers every
+  question (`HIKE_MODEL`).
 - **Prompt injection**: the model's tools only read public data (routes, weather,
   timetables), so a hijacked run can waste a question but not change or leak anything.
   On top of that, the system prompt limits the agent to Swiss hikes and says tool results

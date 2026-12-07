@@ -72,8 +72,7 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--hike); outl
 }
 .chip:hover { background: var(--border); }
 .ask-row { display: flex; gap: 10px; align-items: end; margin-top: 10px; }
-.model { display: flex; flex-direction: column; gap: 3px; font-size: 0.75rem; color: var(--muted); flex: 1; min-width: 0; }
-.quota { font-size: 0.75rem; color: var(--muted); align-self: center; white-space: nowrap; }
+.quota { font-size: 0.75rem; color: var(--muted); align-self: center; flex: 1; min-width: 0; }
 select, input {
   font: inherit; font-size: 0.88rem; color: var(--text); background: var(--bg);
   border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; min-width: 0;
@@ -180,7 +179,7 @@ select, input {
   box-shadow: var(--shadow); padding: 8px 12px 6px; display: flex; flex-direction: column;
 }
 .elevation-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.85rem; font-weight: 600; }
-.icon-button { border: 0; background: none; font-size: 1.3rem; line-height: 1; cursor: pointer; color: var(--muted); padding: 0 4px; }
+.icon-button { border: 0; background: none; font: inherit; font-size: 0.8rem; line-height: 1; cursor: pointer; color: var(--muted); padding: 0 4px; }
 #elevation-chart { flex: 1; min-height: 0; position: relative; }
 #elevation-chart svg { width: 100%; height: 100%; display: block; }
 .chart-area { fill: var(--hike); fill-opacity: 0.18; }
@@ -217,3 +216,32 @@ select, input {
 .trip-arrow i { display: block; width: 100%; height: 100%; clip-path: polygon(0 0, 100% 50%, 0 100%, 28% 50%); }
 .trip-arrow.back { opacity: 0.75; }
 .swatch.dashed { background: repeating-linear-gradient(90deg, var(--muted) 0 6px, transparent 6px 10px); }
+
+/* Stops where to board, change or get off: a beating circle; hover for times and platforms. */
+.stop-pulse { position: relative; display: block; width: 14px; height: 14px; margin: 5px; border-radius: 50%;
+  background: var(--stop, var(--muted)); border: 2px solid #fff; box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.25); }
+.stop-pulse::after { content: ""; position: absolute; inset: -2px; border-radius: 50%;
+  border: 2px solid var(--stop, var(--muted)); animation: stop-beat 1.8s ease-out infinite; }
+.stop-pulse.train { --stop: #1f5fbf; }
+.stop-pulse.bus { --stop: #e6a700; }
+@keyframes stop-beat { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(2.6); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .stop-pulse::after { animation: none; opacity: 0; } }
+.stop-tip { font-size: 0.8rem; line-height: 1.45; width: max-content; max-width: 320px; white-space: normal; }
+.swatch.pulse { width: 10px; height: 10px; border-radius: 50%; background: #1f5fbf; border: 2px solid #fff; box-shadow: 0 0 0 1px #1f5fbf; }
+
+/* The structured request. */
+.seg { border: 0; padding: 0; margin: 0 0 10px; display: flex; flex-wrap: wrap; gap: 6px; }
+.seg legend { font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; padding: 0; }
+.seg label { cursor: pointer; }
+.seg input { position: absolute; opacity: 0; pointer-events: none; }
+.seg span { display: inline-block; padding: 6px 11px; border: 1px solid var(--border); border-radius: 999px;
+  font-size: 0.85rem; background: var(--bg); }
+.seg span small { color: var(--muted); }
+.seg input:checked + span { border-color: var(--hike); background: color-mix(in srgb, var(--hike) 12%, var(--bg)); }
+.seg input:focus-visible + span { outline: 2px solid var(--hike); outline-offset: 1px; }
+.where { display: grid; grid-template-columns: 1.4fr 1fr 1fr 1.3fr; gap: 8px; margin-bottom: 10px; }
+.where label { display: flex; flex-direction: column; gap: 3px; font-size: 0.75rem; color: var(--muted); min-width: 0; }
+.where input, .where select { font: inherit; font-size: 0.88rem; color: var(--text); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; min-width: 0; width: 100%; }
+@media (max-width: 520px) { .where { grid-template-columns: 1fr 1fr; } }
+.trip-note.warn { color: var(--accent); }
