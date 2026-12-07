@@ -49,7 +49,7 @@ app:
 db:
   image:
     repository: quay.io/edubois10/hikerli-db
-    tag: ""
+    tag: "0.1.0"     # the database image changes rarely; the app follows appVersion
     pullPolicy: IfNotPresent
   user: hike
   database: hike
