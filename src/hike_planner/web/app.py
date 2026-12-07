@@ -11,6 +11,7 @@ POST /api/options        streams server-sent events while the agent works:
 GET  /api/routes/{id}    track, elevation profile, weather (no model involved)
 GET  /api/trip           connections there and back (no model involved)
 GET  /api/models         models that can be used with the keys in .env
+GET  /api/quota          questions this visitor has left today (see limits.py)
 """
 
 from __future__ import annotations
@@ -24,20 +25,23 @@ from datetime import date, time
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from hike_planner import agent
-from hike_planner.web import views
+from hike_planner.web import limits, views
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger(__name__)
 
 app = FastAPI(title="Swiss hike planner")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+
+# Models the public page offers: HIKE_MODELS="id,id" restricts the list.
+PUBLIC_MODELS = [m for m in os.getenv("HIKE_MODELS", ",".join(agent.MODELS)).split(",") if m]
 
 
 class OptionsRequest(BaseModel):
@@ -56,13 +60,30 @@ def models() -> list[dict]:
     return [
         {"id": model_id, "name": name, "available": "/" not in model_id or has_openrouter}
         for model_id, name in agent.MODELS.items()
+        if model_id in PUBLIC_MODELS
     ]
 
 
+def _visitor(request: Request) -> str:
+    # Behind the OpenShift router, uvicorn's --proxy-headers puts the real address here.
+    return limits.visitor_id(request.client.host if request.client else "unknown")
+
+
+@app.get("/api/quota")
+async def quota(request: Request) -> dict:
+    left = await run_in_threadpool(limits.quota, _visitor(request))
+    return {"left": left.left, "per_day": limits.QUESTIONS_PER_DAY if limits.ENABLED else None}
+
+
 @app.post("/api/options")
-async def options(request: OptionsRequest) -> StreamingResponse:
-    if request.model not in agent.MODELS:
+async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
+    if request.model not in agent.MODELS or request.model not in PUBLIC_MODELS:
         raise HTTPException(400, f"Unknown model {request.model!r}")
+    visitor = _visitor(http)
+    try:
+        left = await run_in_threadpool(limits.take, visitor)
+    except limits.LimitReached as exc:
+        raise HTTPException(429, str(exc)) from exc
     loop = asyncio.get_running_loop()
     events: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue()
 
@@ -84,13 +105,21 @@ async def options(request: OptionsRequest) -> StreamingResponse:
                 on_tool=lambda name, args: emit("tool", {"name": name, "arguments": args}),
                 on_result=on_result,
             )
+            limits.record(visitor, run.cost_usd)
             emit(
                 "done",
-                {"answer": run.answer, "stop_reason": run.stop_reason, "usage": _usage(run)},
+                {
+                    "answer": run.answer,
+                    "stop_reason": run.stop_reason,
+                    "usage": _usage(run),
+                    "left": left.left,
+                },
             )
-        except Exception as exc:
+        except Exception:
+            # Details go to the log only: error text can reveal internals to the page.
             log.exception("agent failed")
-            emit("error", {"message": f"{type(exc).__name__}: {exc}"})
+            limits.record(visitor, 0, refund=True)
+            emit("error", {"message": "The planner failed on our side. Please try again."})
         finally:
             loop.call_soon_threadsafe(events.put_nowait, None)
 
@@ -145,5 +174,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Run the hike planner web app.")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument(
+        "--limits", action="store_true", help="apply the daily limits (always on in the container)"
+    )
     args = parser.parse_args()
+    limits.ENABLED = args.limits
     uvicorn.run(app, host=args.host, port=args.port)
