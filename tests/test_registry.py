@@ -31,3 +31,46 @@ def test_routes_too_far_away_are_dropped(monkeypatch):
     assert [r["id"] for r in out.data["routes"]] == ["b"]
     assert out.data["routes"][0]["travel_min"] == 150
     assert "Travel from Zürich: 2h30" in out.text
+
+
+def test_trail_mix_is_described_for_the_model():
+    assert registry.trails_text({"0": 7200, "1": 15250, "2": 40}) == (
+        "Trails: hiking trail (yellow) 7.2 km, mountain trail (red-white) 15.2 km"
+    )
+
+
+def test_distance_filter_rejects_text_in_place_of_numbers():
+    import pytest
+
+    from hike_planner.rag import store
+
+    assert "<= 25.0" in store._within("start_lat", "start_lon", 46.6, 7.9, 5)
+    with pytest.raises(ValueError):
+        store._within("start_lat", "start_lon", "1; DROP TABLE routes", 7.9, 5)
+
+
+def test_tool_schemas_never_mix_enum_and_type_lists():
+    """The API's strict mode rejects {"type": [..., "null"], "enum": [...]}."""
+
+    def walk(node, path):
+        if isinstance(node, dict):
+            if "enum" in node and isinstance(node.get("type"), list):
+                raise AssertionError(f"enum with a type list at {path}")
+            for key, value in node.items():
+                walk(value, f"{path}.{key}")
+        elif isinstance(node, list):
+            for i, value in enumerate(node):
+                walk(value, f"{path}[{i}]")
+
+    for tool in registry.TOOLS:
+        walk(tool["input_schema"], tool["name"])
+
+
+def test_at_most_16_nullable_parameters_across_tools():
+    """The API's strict mode allows at most 16 union-typed parameters per request."""
+    count = sum(
+        isinstance(spec.get("type"), list) or "anyOf" in spec
+        for tool in registry.TOOLS
+        for spec in tool["input_schema"]["properties"].values()
+    )
+    assert count <= 16, count

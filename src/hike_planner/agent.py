@@ -33,6 +33,9 @@ from hike_planner.tools.registry import ToolOutput, run_tool, tools
 # Cheap default while developing: about $0.001 per request vs $0.045 for Opus 5.5.
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 MAX_TURNS = 15
+# The SDK default is 10 minutes per request: one stuck request then blocks a page for
+# 20 minutes with retries. A turn here takes seconds, so fail fast and retry instead.
+REQUEST_TIMEOUT_S = 90
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # Models offered in the web page. Prices in USD per million tokens, checked 2026-12-06
@@ -57,27 +60,40 @@ _RULES = """\
   tell you something, say so.
 - Take the season seriously. For open-ended requests in winter, prefer lower routes
   (use max_altitude_m).
-- When the hiker names places, first search for those places with no altitude or
-  difficulty filter, so routes that connect them are found. If such a route is high or
-  long, still show it and say plainly in its "why" what makes it hard (for example a
-  2600 m pass under snow in December), then offer easier alternatives.
+- Where the hiker wants to start or finish comes first. If they name a start, search
+  with start_near; if they name possible finishes, add end_near (several places mean
+  "any of these"). Options that start (and finish) where they asked go first, before
+  any alternative. Only when nothing matches, search again without end_near (then
+  without start_near) and say why.
+- When the hiker names places, search for them with no altitude or difficulty filter,
+  so routes that connect them are found. If such a route is high or long, still show it
+  and say plainly in its "why" what makes it hard (for example a 2600 m pass under snow
+  in December), then offer easier alternatives.
 - When the hiker says where they come from, pass it as travel_from in search_routes,
   and their travel limit, if any, as max_travel_hours. Put "at least" limits in the
   min_ filters (min_ascent_m for "at least 1000 m of climb").
+- If they must be back somewhere by a time, check each option: leaving at about 07:00,
+  travel there + walking time + 15 min of breaks per 2 hours + travel back must end
+  before that time. Say how much margin each option leaves. Drop options that do not
+  fit, except the hiker's own start and finish: keep that one first, and say plainly
+  that it misses the time.
+- Trail wishes are hard limits, set max_trail in every search: "easy", "yellow paths
+  only", "no mountain paths", elderly hikers or young children mean "hiking";
+  sure-footed hikers or no mention "mountain"; "alpine" only when they ask for alpine
+  routes. Every search result
+  lists its trail types: say them in the "why" when a route is not all yellow.
 - Never say that no route exists when your searches used filters: say what the filters
   excluded instead.
 - search_routes returns official stages (signposted) and hikes built on the marked
-  trail network. Both are real marked paths; for mountain wishes the network hikes
-  often fit better. Say which trail types a network hike uses (red-white needs sure
-  footing, blue-white is for experienced alpine hikers only).
-- Official stages are signposted and described: prefer them when they fit equally well. When the hiker wants to link places that no stage connects, or a specific
-  itinerary, build it with plan_custom_route. Use max_trail "hiking" unless the hiker is
-  fine with mountain paths; never use "alpine" unless they ask for alpine routes. Add a
-  pass, hut or village in between to choose the way: the quickest path is often the
-  valley. Say which trail types a custom route uses.
-- When the hiker wants a round trip, a loop, or to come back to where they started,
-  use plan_loop (with hours, or with a lake, hut or pass to go through). Official
-  stages that are loops also fit. Mention it if part of a loop is walked twice.
+  trail network. Both are real marked paths; official stages are signposted and
+  described, so prefer them when they fit equally well.
+- To link places that no stage connects, or for a specific itinerary, build it with
+  plan_custom_route. Add a pass, hut or village in between to choose the way: the
+  quickest path is often the valley.
+- For a round trip, a loop, or coming back to where they started: call plan_loop (it
+  returns up to three loops) and search with shape "round_trip". A one-way hike is not an
+  answer to a loop request. Keep only loops within about an hour of the time asked
+  for, and mention it if part of a loop is walked twice.
 """
 
 PLAN_PROMPT = f"""\
@@ -228,7 +244,7 @@ def _anthropic_loop(
     execute: Execute,
     client: anthropic.Anthropic | None,
 ) -> None:
-    client = client or anthropic.Anthropic()
+    client = client or anthropic.Anthropic(timeout=REQUEST_TIMEOUT_S, max_retries=2)
     messages: list[dict] = [{"role": "user", "content": user}]
     response = None
     for _ in range(MAX_TURNS):
@@ -315,7 +331,7 @@ def _openrouter_loop(
     ]
     message: dict = {}
     headers = {"Authorization": f"Bearer {key}", "X-Title": "swiss-hike-planner"}
-    with httpx.Client(timeout=180, headers=headers) as http:
+    with httpx.Client(timeout=REQUEST_TIMEOUT_S, headers=headers) as http:
         for _ in range(MAX_TURNS):
             body = _openrouter_request(
                 http,

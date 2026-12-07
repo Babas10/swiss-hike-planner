@@ -102,8 +102,14 @@ class Filters:
     max_ascent_m: int | None = None
     min_ascent_m: int | None = None
     max_altitude_m: int | None = None
+    min_altitude_m: int | None = None  # the highest point reaches at least this
     cantons: list[str] | None = None
     official_only: bool = False
+    max_trail_rank: int | None = None  # 0 yellow only, 1 up to red-white, 2 any
+    round_trip: bool | None = None  # True: ends within 1 km of its start; False: one way
+    start_near: tuple[float, float] | None = None  # (lat, lon): starts within near_km
+    end_near: list[tuple[float, float]] | None = None  # ends within near_km of any of these
+    near_km: float = 5
 
 
 def search(
@@ -128,18 +134,52 @@ def search(
     if filters.max_altitude_m is not None:
         where.append("max_alt_m <= %(max_alt)s")
         params["max_alt"] = filters.max_altitude_m
+    if filters.min_altitude_m is not None:
+        where.append("max_alt_m >= %(min_alt)s")
+        params["min_alt"] = filters.min_altitude_m
     if filters.cantons:
         where.append("canton = ANY(%(cantons)s)")
         params["cantons"] = [c.upper() for c in filters.cantons]
+    if filters.max_trail_rank is not None:
+        where.append("max_trail_rank <= %(max_rank)s")
+        params["max_rank"] = filters.max_trail_rank
+    if filters.round_trip is not None:
+        loop = _within("start_lat", "start_lon", "end_lat", "end_lon", 1)
+        where.append(loop if filters.round_trip else f"NOT ({loop})")
+    if filters.start_near:
+        lat, lon = filters.start_near
+        where.append(_within("start_lat", "start_lon", lat, lon, filters.near_km))
+    if filters.end_near:
+        ends = [
+            _within("end_lat", "end_lon", lat, lon, filters.near_km)
+            for lat, lon in filters.end_near
+        ]
+        where.append("(" + " OR ".join(ends) + ")")
 
     sql = (
         "SELECT id, title, canton, distance_km, ascent_m, descent_m, max_alt_m, hiking_time_min, "
-        "start_lat, start_lon, end_lat, end_lon, card, source_url, generated, "
+        "start_lat, start_lon, end_lat, end_lon, card, source_url, generated, trails, "
         "1 - (embedding <=> %(q)s) AS similarity "
         f"FROM routes WHERE {' AND '.join(where)} "
         "ORDER BY embedding <=> %(q)s LIMIT %(limit)s"
     )
     return conn.execute(sql, params).fetchall()
+
+
+def _within(lat_a, lon_a, lat_b, lon_b, km: float) -> str:
+    """SQL: two points less than `km` apart (equirectangular, fine over a few km).
+
+    Arguments are column names or numbers, never user text.
+    """
+    for value in (lat_b, lon_b):
+        if not isinstance(value, (str, int, float)) or (
+            isinstance(value, str) and not value.isidentifier()
+        ):
+            raise ValueError(value)
+    return (
+        f"(({lat_a} - {lat_b}) * 111.2) ^ 2 "
+        f"+ (({lon_a} - {lon_b}) * 111.2 * cos(radians({lat_a}))) ^ 2 <= {float(km) ** 2}"
+    )
 
 
 def get_route(conn: psycopg.Connection, route_id: str) -> dict | None:
@@ -149,7 +189,7 @@ def get_route(conn: psycopg.Connection, route_id: str) -> dict | None:
         return row["route"] if row else None
     return conn.execute(
         "SELECT id, title, canton, distance_km, ascent_m, descent_m, max_alt_m, hiking_time_min, "
-        "start_lat, start_lon, end_lat, end_lon, card, source_url, generated "
+        "start_lat, start_lon, end_lat, end_lon, card, source_url, generated, trails "
         "FROM routes WHERE id = %s",
         (route_id,),
     ).fetchone()

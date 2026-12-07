@@ -12,6 +12,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, time
 
+from hike_planner import geo
 from hike_planner.network import route as network
 from hike_planner.rag import search, store
 from hike_planner.tools import trains, weather
@@ -58,7 +59,8 @@ def route_summary(row: dict) -> dict:
         "hiking_time_min", "start_lat", "start_lon", "end_lat", "end_lon", "source_url",
     )  # fmt: skip
     return {key: row[key] for key in keys} | {
-        "custom": bool(row.get("custom") or row.get("generated"))
+        "custom": bool(row.get("custom") or row.get("generated")),
+        "trails": row.get("trails"),
     }
 
 
@@ -78,14 +80,29 @@ def search_routes(
     min_ascent_m: int | None = None,
     travel_from: str | None = None,
     max_travel_hours: float | None = None,
+    max_trail: str = "alpine",
+    shape: str = "either",
+    start_near: str | None = None,
+    end_near: list[str] | None = None,
+    min_altitude_m: int | None = None,
 ) -> ToolOutput:
+    try:
+        start_point = _lat_lon(start_near) if start_near else None
+        end_points = [_lat_lon(name) for name in end_near] if end_near else None
+    except network.RouteError as exc:
+        raise ToolError(str(exc)) from exc
     filters = store.Filters(
         max_hiking_time_min=round(max_hours * 60) if max_hours else None,
         min_hiking_time_min=round(min_hours * 60) if min_hours else None,
         max_ascent_m=max_ascent_m,
         min_ascent_m=min_ascent_m,
         max_altitude_m=max_altitude_m,
+        min_altitude_m=min_altitude_m,
         cantons=cantons,
+        max_trail_rank=network.TRAILS[max_trail] if max_trail != "alpine" else None,
+        round_trip={"round_trip": True, "one_way": False}.get(shape),
+        start_near=start_point,
+        end_near=end_points,
     )
     limit = max(1, min(limit or 5, 8))
     travel_limit = round(max_travel_hours * 60) if travel_from and max_travel_hours else None
@@ -123,8 +140,10 @@ def search_routes(
             f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
             f"  End stop: {_stop_name(r['end_lat'], r['end_lon'])}",
         ]
-        if r.get("generated"):  # the card's intro: destination, stops and trail types
-            lines.append(f"  {r['card'].splitlines()[1]}")
+        if r.get("generated"):  # the card's intro: destination and stops
+            lines.append(f"  {r['card'].splitlines()[1].split(' Trails: ')[0]}")
+        if r.get("trails"):
+            lines.append(f"  {trails_text(r['trails'])}")
         if travel_from:
             lines.append(f"  {_travel_text(travel_from, travel.get(r['id']))}")
         lines += [f"  {h}" for h in highlights(r["card"])]
@@ -134,6 +153,21 @@ def search_routes(
 
 
 TRAVEL_CANDIDATES = 24
+
+
+def _lat_lon(name: str) -> tuple[float, float]:
+    place = network.find_place(name)
+    return geo.lv95_to_wgs84(place.east, place.north)
+
+
+def trails_text(trails: dict) -> str:
+    """'Trails: hiking trail (yellow) 7.2 km, mountain trail (red-white) 15.2 km'."""
+    parts = [
+        f"{network.TRAIL_LABELS[int(r)]} {m / 1000:.1f} km"
+        for r, m in sorted(trails.items())
+        if m >= 100
+    ]
+    return "Trails: " + ", ".join(parts) if parts else "Trails: not on the marked network"
 
 
 def _travel_times(origin: str, rows: list[dict]) -> dict[str, int | None]:
@@ -165,25 +199,30 @@ def plan_custom_route(places: list[str], max_trail: str) -> ToolOutput:
 
 def plan_loop(start: str, hours: float | None, via: list[str] | None, max_trail: str) -> ToolOutput:
     try:
-        route = network.plan_loop(start, hours, via, max_trail)
+        loops = network.plan_loops(start, hours, via, max_trail, count=3)
     except network.RouteError as exc:
         raise ToolError(str(exc)) from exc
-    return _custom_output(route)
+    return _custom_output(*loops)
 
 
-def _custom_output(route: network.Route) -> ToolOutput:
-    """Save a computed route so the page can show it, and describe it to the model."""
-    record, profile = network.to_record(route)
-    with store.connect() as conn:
-        store.save_custom_route(conn, record, profile)
-    text = "\n".join(
-        [
-            f"[{record['id']}] {route.summary()}",
-            f"  Start stop: {_stop_name(record['start_lat'], record['start_lon'])}",
-            f"  End stop: {_stop_name(record['end_lat'], record['end_lon'])}",
-        ]
-    )
-    return ToolOutput(text, {"routes": [route_summary(record)]})
+def _custom_output(*routes: network.Route) -> ToolOutput:
+    """Save computed routes so the page can show them, and describe them to the model."""
+    blocks, summaries = [], []
+    for route in routes:
+        record, profile = network.to_record(route)
+        with store.connect() as conn:
+            store.save_custom_route(conn, record, profile)
+        blocks.append(
+            "\n".join(
+                [
+                    f"[{record['id']}] {route.summary()}",
+                    f"  Start stop: {_stop_name(record['start_lat'], record['start_lon'])}",
+                    f"  End stop: {_stop_name(record['end_lat'], record['end_lon'])}",
+                ]
+            )
+        )
+        summaries.append(route_summary(record))
+    return ToolOutput("\n\n".join(blocks), {"routes": summaries})
 
 
 def get_forecast(route_id: str, day: str) -> str:
@@ -309,6 +348,32 @@ TOOLS = [
                     **_NULLABLE_NUMBER,
                     "description": "Drop routes whose start is further than this from travel_from.",
                 },
+                "max_trail": {
+                    "type": "string",
+                    "enum": ["hiking", "mountain", "alpine"],
+                    "description": (
+                        "Hardest trail type allowed anywhere on the route: hiking (yellow "
+                        "only), mountain (up to red-white), alpine (any, no limit)."
+                    ),
+                },
+                "shape": {
+                    "type": "string",
+                    "enum": ["round_trip", "one_way", "either"],
+                    "description": "round_trip: ends where it starts; one_way; or either.",
+                },
+                "start_near": {
+                    "type": ["string", "null"],
+                    "description": "Only routes starting within 5 km of this place, e.g. 'Lauterbrunnen'.",
+                },
+                "end_near": {
+                    "type": ["array", "null"],
+                    "items": {"type": "string"},
+                    "description": "Only routes ending within 5 km of one of these places.",
+                },
+                "min_altitude_m": {
+                    **_NULLABLE_INT,
+                    "description": "The highest point must reach this, e.g. 3000 for a 3000 m summit.",
+                },
             },
             "required": [
                 "query",
@@ -321,6 +386,11 @@ TOOLS = [
                 "min_ascent_m",
                 "travel_from",
                 "max_travel_hours",
+                "max_trail",
+                "shape",
+                "start_near",
+                "end_near",
+                "min_altitude_m",
             ],
             "additionalProperties": False,
         },

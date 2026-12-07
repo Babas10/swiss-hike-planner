@@ -195,7 +195,18 @@ function statsHtml(r) {
     `<span>↗ <b>${r.ascent_m}</b> m ↘ <b>${r.descent_m}</b> m</span>` +
     `<span>⏱ <b>${duration(r.hiking_time_min)}</b></span>` +
     `<span>▲ <b>${r.max_alt_m}</b> m</span>` +
-    (r.travel_min ? `<span title="Public transport, Saturday morning">🚆 <b>${duration(r.travel_min)}</b> from ${esc(r.travel_from)}</span>` : "");
+    (r.travel_min ? `<span title="Public transport, Saturday morning">🚆 <b>${duration(r.travel_min)}</b> from ${esc(r.travel_from)}</span>` : "") +
+    trailsHtml(r.trails);
+}
+
+// Only the harder trail types are shown: yellow is the default.
+const TRAIL_TYPES = { 1: ["mountain", "Mountain trail (red-white): needs sure footing"], 2: ["alpine", "Alpine trail (blue-white): experienced hikers only"] };
+function trailsHtml(trails) {
+  if (!trails) return "";
+  return Object.entries(TRAIL_TYPES)
+    .filter(([rank]) => (trails[rank] || 0) >= 100)
+    .map(([rank, [name, title]]) => `<span class="trail trail-${name}" title="${title}"><b>${(trails[rank] / 1000).toFixed(1)}</b> km ${name}</span>`)
+    .join("");
 }
 
 function markSelected(id) {
