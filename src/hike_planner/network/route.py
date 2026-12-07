@@ -20,8 +20,11 @@ import html
 import json
 import math
 import re
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
+
+import psycopg
 
 from hike_planner import geo
 from hike_planner.http import cached_json
@@ -43,6 +46,8 @@ MAX_SNAP_M = 1500  # a place further than this from any allowed trail is not on 
 SEARCH_MARGIN_M = 8000
 REUSE_PENALTY = 4  # on the way back, already walked segments cost this many times more
 LOOP_SECTORS = 8  # turnaround candidates: one per compass direction
+MIN_LOOP_HOURS, MAX_LOOP_HOURS = 1, 9
+QUERY_TIMEOUT_S = 20
 
 
 class RouteError(ValueError):
@@ -114,9 +119,8 @@ class Route:
 
 def to_record(route: Route) -> tuple[dict, list[list[float]]]:
     """A custom route as a route row (same fields as an official stage) plus its profile."""
-    key = json.dumps(
-        [route.name, [p.name for p in route.places], route.max_rank, route.target_hours]
-    ).encode()
+    # The path itself identifies the route: two loops with the same name never collide.
+    key = json.dumps([route.name, route.max_rank, route.edges]).encode()
     profile = route.profile()
     trails = [
         f"{TRAIL_LABELS[r]} {m / 1000:.1f} km"
@@ -139,6 +143,8 @@ def to_record(route: Route) -> tuple[dict, list[list[float]]]:
         "card": "## Along the way\n- Trails: " + ", ".join(trails),
         "source_url": None,
         "custom": True,
+        "trails": {str(r): round(m) for r, m in route.meters_by_rank.items()},
+        "repeated_km": round(route.repeated_m / 1000, 1),
     }
     return record, profile
 
@@ -255,7 +261,7 @@ def plan(names: list[str], max_trail: str = "mountain") -> Route:
     max_rank = TRAILS[max_trail]
     places = [find_place(n) for n in names]
     route = Route(places, max_rank)
-    with store.connect() as conn:
+    with _connect() as conn:
         nodes = [_snap(conn, p, max_rank) for p in places]
         for (a, b), (pa, pb) in zip(pairwise(nodes), pairwise(places), strict=True):
             _append(route, _path(conn, a, b, max_rank, _box([pa, pb]), set(), pa, pb))
@@ -268,20 +274,34 @@ def plan_loop(
     via_names: list[str] | None = None,
     max_trail: str = "mountain",
 ) -> Route:
-    """A walk that comes back to its start, avoiding walking the same path twice.
+    """The best loop from `plan_loops`."""
+    return plan_loops(start_name, hours, via_names, max_trail, count=1)[0]
 
-    With `via_names`, the loop goes through those places in order. Otherwise it is built
-    to last about `hours`: candidate turnaround points at 35-50 % of the time, one per
-    compass direction, each joined out and back, keeping the loop closest to the target
-    time with the least path walked twice.
+
+def plan_loops(
+    start_name: str,
+    hours: float | None = None,
+    via_names: list[str] | None = None,
+    max_trail: str = "mountain",
+    count: int = 3,
+) -> list[Route]:
+    """Walks that come back to their start, avoiding walking the same path twice.
+
+    With `via_names`: one loop through those places in order. Otherwise loops of about
+    `hours`: candidate turnaround points at 35-50 % of the time, the furthest one per
+    compass direction, each joined out and back; the `count` loops closest to the target
+    time with the least path walked twice are returned, best first, each going a
+    different way.
     """
     if max_trail not in TRAILS:
         raise RouteError(f"max_trail must be one of {', '.join(TRAILS)}.")
     if not via_names and not hours:
         raise RouteError("A loop needs a duration in hours or places to go through.")
+    if hours and not MIN_LOOP_HOURS <= hours <= MAX_LOOP_HOURS:
+        raise RouteError(f"Loops are planned for {MIN_LOOP_HOURS} to {MAX_LOOP_HOURS} hours.")
     max_rank = TRAILS[max_trail]
     start = find_place(start_name)
-    with store.connect() as conn:
+    with _connect() as conn:
         start_node = _snap(conn, start, max_rank)
         if via_names:
             vias = [find_place(n) for n in via_names]
@@ -291,11 +311,12 @@ def plan_loop(
             box = _box(places)
             for (a, b), (pa, pb) in zip(pairwise(nodes), pairwise(places), strict=True):
                 _append(route, _path(conn, a, b, max_rank, box, set(route.edges), pa, pb))
-            return route
+            return [route]
 
         target_s = hours * 3600
-        box = _box([start], margin=2500 * hours + 2000)
-        best = None
+        # Half the loop at most 5 km/h as the crow flies: nothing outside can be reached.
+        box = _box([start], margin=0.5 * hours * 5000 + 1000)
+        scored = []
         for node in _turnaround_candidates(conn, start_node, max_rank, box, target_s):
             out = _path(conn, start_node, node, max_rank, box, set(), start, start)
             back = _path(
@@ -306,11 +327,59 @@ def plan_loop(
             _append(route, out)
             _append(route, back)
             score = abs(route.seconds - target_s) / target_s + route.repeated_m / route.length_m
-            if best is None or score < best[0]:
-                best = (score, route)
-        if best is None:
+            scored.append((score, route))
+        if not scored:
             raise RouteError(f"No loop of about {hours} h found from {start.name} on these trails.")
-        return best[1]
+        scored.sort(key=lambda item: item[0])
+        loops: list[Route] = []
+        for _, route in scored:
+            # A loop sharing most of its path with a better one is not another option.
+            if all(_overlap(route, other) < 0.5 for other in loops):
+                loops.append(route)
+            if len(loops) == count:
+                break
+        for i, route in enumerate(loops[1:], start=2):
+            route.title = f"Loop from {start.name} ({_direction(route)})"
+        if len(loops) > 1:
+            loops[0].title = f"Loop from {start.name} ({_direction(loops[0])})"
+        return loops
+
+
+def _overlap(a: Route, b: Route) -> float:
+    shared = set(a.edges) & set(b.edges)
+    return len(shared) / max(1, min(len(set(a.edges)), len(set(b.edges))))
+
+
+def _direction(route: Route) -> str:
+    """Where the loop goes, seen from its start: 'north', 'south-west', ..."""
+    e0, n0, _ = route.points[0]
+    far = max(route.points, key=lambda p: (p[0] - e0) ** 2 + (p[1] - n0) ** 2)
+    angle = math.degrees(math.atan2(far[1] - n0, far[0] - e0)) % 360
+    names = [
+        "east",
+        "north-east",
+        "north",
+        "north-west",
+        "west",
+        "south-west",
+        "south",
+        "south-east",
+    ]
+    return names[round(angle / 45) % 8]
+
+
+@contextmanager
+def _connect():
+    """A connection whose queries give up after QUERY_TIMEOUT_S, as a RouteError."""
+    with store.connect() as conn:
+        conn.execute(f"SET statement_timeout = {QUERY_TIMEOUT_S * 1000}")
+        try:
+            yield conn
+        except psycopg.errors.QueryCanceled as exc:
+            raise RouteError(
+                "Searching the trail network took too long. Try a shorter loop, "
+                "or name a place to go through."
+            ) from exc
 
 
 def _loop_title(start: Place, vias: list[Place]) -> str:

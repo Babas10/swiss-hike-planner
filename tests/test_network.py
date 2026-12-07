@@ -132,3 +132,34 @@ def test_loop_summary_mentions_paths_walked_twice():
 def test_loop_needs_hours_or_places():
     with pytest.raises(route.RouteError, match="duration"):
         route.plan_loop("Grindelwald")
+
+
+def test_loop_direction_names():
+    start = route.Place("A", "A", 0, 0)
+    loop = route.Route([start, start], 0)
+    loop.points = [(0, 0, 500), (0, 3000, 900), (100, 100, 500)]
+    assert route._direction(loop) == "north"
+    loop.points = [(0, 0, 500), (-2000, -2000, 900), (0, 0, 500)]
+    assert route._direction(loop) == "south-west"
+
+
+def test_loops_sharing_most_of_their_path_overlap():
+    start = route.Place("A", "A", 0, 0)
+    a, b = route.Route([start], 0), route.Route([start], 0)
+    a.edges, b.edges = [1, 2, 3, 4], [3, 4, 5, 6]
+    assert route._overlap(a, b) == 0.5
+
+
+def test_custom_routes_with_the_same_name_get_different_ids():
+    start = route.Place("Grindelwald", "Grindelwald", 2645202, 1163892)
+
+    def loop(edges):
+        r = route.Route([start, start], 1, title="Loop from Grindelwald (north-east)")
+        r.edges = edges
+        r.points = [(2645202, 1163892, 1000), (2646202, 1164892, 1500), (2645202, 1163892, 1000)]
+        r.length_m, r.seconds = 3000, 3600
+        return r
+
+    first, _ = route.to_record(loop([1, 2, 3]))
+    second, _ = route.to_record(loop([4, 5, 6]))
+    assert first["id"] != second["id"]
