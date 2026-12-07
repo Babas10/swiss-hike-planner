@@ -28,6 +28,17 @@ app.kubernetes.io/component: {{ .component }}
 {{- if .Values.externalSecret.enabled -}}DB_PASSWORD{{- else -}}password{{- end -}}
 {{- end -}}
 
+{{/* Pull secrets: the ones given, plus the one from the external store. */}}
+{{- define "hikerli.imagePullSecrets" -}}
+{{- $secrets := .Values.imagePullSecrets -}}
+{{- if and .Values.externalSecret.enabled .Values.externalSecret.pullSecret.key -}}
+{{- $secrets = append $secrets (dict "name" (printf "%s-pull" (include "hikerli.fullname" .))) -}}
+{{- end -}}
+{{- with $secrets }}
+imagePullSecrets: {{- toYaml . | nindent 2 }}
+{{- end -}}
+{{- end -}}
+
 {{- define "hikerli.securityContext" -}}
 allowPrivilegeEscalation: false
 runAsNonRoot: true

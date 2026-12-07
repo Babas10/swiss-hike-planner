@@ -1,4 +1,4 @@
-{{- if and .Values.route.enabled (not .Values.ingress.enabled) }}
+{{- if and .Values.route.enabled (or (not .Values.ingress.enabled) .Values.route.host) }}
 apiVersion: route.openshift.io/v1
 kind: Route
 metadata:
@@ -8,7 +8,7 @@ metadata:
   annotations: {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  host: {{ .Values.host }}
+  host: {{ .Values.route.host | default .Values.host }}
   to:
     kind: Service
     name: {{ include "hikerli.fullname" . }}-app

@@ -14,9 +14,7 @@ spec:
     metadata:
       labels: {{- include "hikerli.selector" (dict "root" . "component" "db") | nindent 8 }}
     spec:
-      {{- with .Values.imagePullSecrets }}
-      imagePullSecrets: {{- toYaml . | nindent 8 }}
-      {{- end }}
+      {{- include "hikerli.imagePullSecrets" . | nindent 6 }}
       containers:
         - name: postgres
           image: {{ include "hikerli.image" (dict "image" .Values.db.image "root" .) }}

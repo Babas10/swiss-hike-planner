@@ -16,6 +16,10 @@ externalSecret:
   storeName: vault-backend
   key: hikerli            # path in the store, e.g. secret/hikerli in Vault
   refreshInterval: 1h
+  # Optional pull secret for private images: a store entry holding a .dockerconfigjson.
+  pullSecret:
+    key: ""               # e.g. ci-common/quay-edubois10
+    property: .dockerconfigjson
 
 # Pull secrets for private image repositories.
 imagePullSecrets: []
@@ -59,6 +63,9 @@ db:
 # Either an OpenShift Route (the cluster's own certificate) ...
 route:
   enabled: true
+  # With the Ingress enabled, a host here adds a Route on the cluster's own domain
+  # (e.g. hikerli.apps.<cluster>), served with the cluster's wildcard certificate.
+  host: ""
   annotations: {}
 
 # ... or an Ingress with a certificate from cert-manager. OpenShift turns it into an
