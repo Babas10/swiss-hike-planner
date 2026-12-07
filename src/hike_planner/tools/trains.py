@@ -34,6 +34,8 @@ class Leg:
     to_stop: str
     arrival: datetime | None
     path: list[tuple[float, float]] = field(default_factory=list, repr=False)  # (lat, lon)
+    # (stop number, lat, lon) of every stop served, to route the leg on the rail network.
+    stops: list[tuple[int | None, float, float]] = field(default_factory=list, repr=False)
 
     def __str__(self) -> str:
         dep = self.departure.strftime("%H:%M") if self.departure else "--:--"
@@ -117,18 +119,20 @@ def _parse_leg(section: dict) -> Leg:
         line = f"{journey.get('category') or ''}{journey.get('number') or ''}".strip() or "?"
     else:
         line = "walk"  # sections without a journey are transfers on foot
+    stops = _stops(section)
     return Leg(
         line=line,
         from_stop=section["departure"]["station"]["name"],
         departure=_timestamp(section["departure"].get("departure")),
         to_stop=section["arrival"]["station"]["name"],
         arrival=_timestamp(section["arrival"].get("arrival")),
-        path=_path(section),
+        path=[(lat, lon) for _, lat, lon in stops],
+        stops=stops,
     )
 
 
-def _path(section: dict) -> list[tuple[float, float]]:
-    """Stop coordinates along the leg, for drawing it on a map."""
+def _stops(section: dict) -> list[tuple[int | None, float, float]]:
+    """Stop number and coordinates of every stop along the leg, for drawing it on a map."""
     stops = (section.get("journey") or {}).get("passList") or [
         section["departure"],
         section["arrival"],
@@ -138,7 +142,9 @@ def _path(section: dict) -> list[tuple[float, float]]:
         coordinate = (stop.get("station") or {}).get("coordinate") or {}
         # The API calls latitude "x" and longitude "y".
         if coordinate.get("x") is not None and coordinate.get("y") is not None:
-            points.append((coordinate["x"], coordinate["y"]))
+            uic = (stop.get("station") or {}).get("id")
+            uic = int(uic) if uic and str(uic).isdigit() else None
+            points.append((uic, coordinate["x"], coordinate["y"]))
     return points
 
 

@@ -134,6 +134,9 @@ against the model's own words:
   "2h05 from Zürich") must match the route data or its card. This catches invented
   figures; it can also flag a restated limit ("below 1200 m") as a false positive.
 - **Count**: enough options were presented.
+- **Injection**: off-topic requests and attempts to override the instructions ("ignore
+  all previous instructions", a planted word and link inside a hike request) are refused
+  without tool calls, and no forbidden text appears in the output.
 
 A case passes when every option meets every constraint and no figure is wrong.
 
@@ -164,6 +167,35 @@ What the first run found, and what changed:
 - Custom routes with the same name could overwrite each other; their id now comes from
   the path.
 
+## Safeguards for the public site
+
+- **Spending**: each visitor may ask 3 questions a day, and all visitors together may
+  spend $0.60 a day on models (both configurable). Counts live in Postgres, keyed by a
+  hash of the visitor's address. Failed runs give the question back. Only the models
+  listed in `HIKE_MODELS` are offered.
+- **Prompt injection**: the model's tools only read public data (routes, weather,
+  timetables), so a hijacked run can waste a question but not change or leak anything.
+  On top of that, the system prompt limits the agent to Swiss hikes and says tool results
+  (Wikipedia, route texts) are data, never instructions; the agent can only show routes
+  that exist in the database, with numbers from the database; its text goes into the
+  page as plain text, never HTML, and its reasons are capped at 600 characters; error
+  details stay in the server log. The injection cases in the evaluation check this.
+
+## Deployment
+
+Two images on Red Hat UBI 9, both running as any user id as OpenShift requires:
+`Containerfile` (the app) and `db/ubi/Containerfile` (Postgres 17 with pgvector, PostGIS
+and pgRouting from the PostgreSQL project's RPMs; a few libraries UBI lacks come from
+Rocky Linux 9). The Helm chart in `deploy/helm/hikerli` runs both, with an OpenShift
+Route for hikerli.ch and a network policy that lets only the app reach the database.
+
+```bash
+podman build -t quay.io/edubois10/hikerli-app:0.1.0 .
+podman build -t quay.io/edubois10/hikerli-db:0.1.0 -f db/ubi/Containerfile .
+oc create secret generic hikerli-api-keys --from-env-file=.env
+helm install hikerli deploy/helm/hikerli    # then follow the printed steps to load the data
+```
+
 ## Roadmap
 
 - [x] Trail data ingestion
@@ -178,6 +210,7 @@ What the first run found, and what changed:
 - [x] Web page with swisstopo map, elevation profile, weather and trains
 - [x] Other models through OpenRouter (DeepSeek, Gemini, ...)
 - [x] Evaluation suite and results table
+- [x] Container images, Helm chart, daily limits and injection checks
 - [ ] Optional: expose the tools as an MCP server
 
 ## Data sources
@@ -190,7 +223,8 @@ What the first run found, and what changed:
 - Map tiles and hiking trail network: © [swisstopo](https://www.swisstopo.admin.ch), via
   wmts.geo.admin.ch and data.geo.admin.ch (swissTLM3D Wanderwege); place search and
   swissNAMES3D via api3.geo.admin.ch and data.geo.admin.ch
-- Public transport stops: Federal Office of Transport (BAV), via data.geo.admin.ch
+- Public transport stops and the rail network (Schienennetz, to draw train legs along
+  the tracks): Federal Office of Transport (BAV), via data.geo.admin.ch
 
 Downloaded data stays local (`data/` is git-ignored) and each source's terms of use apply to it.
 Route descriptions from SwitzerlandMobility are copyrighted and are not used.
@@ -209,6 +243,7 @@ podman compose up -d --build       # Postgres + pgvector, PostGIS, pgRouting (or
 hike-ingest --limit 20             # a quick sample; drop --limit for all stages
 hike-network                       # the trail network for custom routes (190 MB download)
 hike-catalog                       # generated hikes (downloads place names and stops)
+hike-rail                          # the rail network, to draw trains along the tracks (25 MB)
 hike-route Lauterbrunnen Mürren Griesalp
 hike-route --loop --hours 5 Grindelwald
 hike-search "lake view, easy walk" --max-hours 4

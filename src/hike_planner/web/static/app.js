@@ -47,6 +47,15 @@ $("question").addEventListener("keydown", (e) => {
 });
 
 loadModels();
+loadQuota();
+async function loadQuota() {
+  try { showQuota((await (await fetch("/api/quota")).json()).left); } catch { /* not essential */ }
+}
+function showQuota(left) {
+  if (left === null || left === undefined) return;
+  $("quota").textContent = left === 1 ? "1 question left today" : `${left} questions left today`;
+  $("quota").hidden = false;
+}
 async function loadModels() {
   const models = await (await fetch("/api/models")).json();
   let saved = null;
@@ -84,7 +93,11 @@ async function streamEvents(url, body, onEvent) {
   const response = await fetch(url, {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`Server error ${response.status}`);
+  if (!response.ok) {
+    let detail = `Server error ${response.status}`;
+    try { detail = (await response.json()).detail || detail; } catch { /* keep the status */ }
+    throw new Error(detail);
+  }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
@@ -123,6 +136,7 @@ function handleEvent(name, data) {
     renderCards();
   } else if (name === "done") {
     setStatus(data.answer || "", false);
+    showQuota(data.left);
     const u = data.usage;
     $("usage").textContent =
       `${u.model} · ${u.tool_calls} tool calls · ${u.seconds} s · ` +
@@ -154,7 +168,7 @@ function setStatus(text, busy) {
 
 function showError(message) {
   setStatus("", false);
-  $("error").textContent = `Something went wrong: ${message}`;
+  $("error").textContent = message;
   $("error").hidden = false;
 }
 
@@ -178,7 +192,7 @@ function renderCards() {
       icon: L.divIcon({ className: "", html: `<div class="pin ${state.picked ? "" : "candidate"}">${i + 1}</div>`, iconSize: [26, 26] }),
       title: route.title,
     }).on("click", () => selectRoute(route.id));
-    pin.bindTooltip(route.title, { direction: "top", offset: [0, -12] });
+    pin.bindTooltip(esc(route.title), { direction: "top", offset: [0, -12] });
     pinsLayer.addLayer(pin);
     bounds.extend([route.start_lat, route.start_lon]);
   });
@@ -255,7 +269,7 @@ function renderCardBody(body, d) {
     ${weather}
     <div class="actions">
       <button type="button" class="secondary" data-action="elevation">Elevation profile</button>
-      ${d.source_url ? `<a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route ↗</a>` : `<span class="trip-note">Built on the marked trail network</span>`}
+      ${/^https:\/\//.test(d.source_url || "") ? `<a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route ↗</a>` : `<span class="trip-note">Built on the marked trail network</span>`}
     </div>
     <h3>Getting there</h3>
     <form class="trip-form">
@@ -435,20 +449,65 @@ function legHtml(l) {
   return `<span class="leg"><span>${hhmm(l.departure)}</span><span class="badge ${mode(l.line)}">${esc(l.line)}</span><span>${esc(l.from_stop)} → ${esc(l.to_stop)} ${hhmm(l.arrival)}</span></span>`;
 }
 
-function drawTrip(...connections) {
+function drawTrip(outbound, back) {
   tripLayer.clearLayers();
-  for (const c of connections.filter(Boolean)) {
-    for (const leg of c.legs) {
-      if (leg.path.length < 2) continue;
-      const kind = mode(leg.line);
-      const line = L.polyline(leg.path, {
-        color: COLORS[kind], weight: kind === "walk" ? 3 : 4, opacity: 0.9,
-        dashArray: kind === "walk" ? "4 6" : null,
-      }).bindTooltip(`${leg.line} ${leg.from_stop} ${hhmm(leg.departure)} → ${leg.to_stop} ${hhmm(leg.arrival)}`, { sticky: true });
-      tripLayer.addLayer(line);
-    }
-  }
+  drawConnection(back, true); // underneath, so the way there stays on top where they share track
+  drawConnection(outbound, false);
   fit(routeBounds(), 13);
+}
+
+// The way there is solid, the way back dashed and lighter; arrows show the direction
+// and white dots mark where to board, with the time and line on hover.
+function drawConnection(c, back) {
+  if (!c) return;
+  const rides = c.legs.filter((l) => l.path.length >= 2);
+  for (const leg of rides) {
+    const kind = mode(leg.line);
+    const color = COLORS[kind];
+    const ride = kind === "walk" ? "Walk" : leg.line;
+    const tip = esc(`${back ? "Back" : "There"} · ${ride} ${hhmm(leg.departure)} ${leg.from_stop} → ${hhmm(leg.arrival)} ${leg.to_stop}`);
+    tripLayer.addLayer(L.polyline(leg.path, {
+      color, weight: kind === "walk" ? 3 : 4, opacity: back ? 0.65 : 0.95,
+      dashArray: kind === "walk" ? "4 6" : back ? "10 8" : null,
+    }).bindTooltip(tip, { sticky: true }));
+    if (kind === "walk") continue;
+    addArrows(leg.path, color, back);
+    tripLayer.addLayer(stopDot(leg.path[0], color, `${hhmm(leg.departure)} ${leg.from_stop} · ${leg.line}`));
+  }
+  const last = rides.at(-1);
+  if (last) tripLayer.addLayer(stopDot(last.path.at(-1), COLORS[mode(last.line)], `${hhmm(last.arrival)} ${last.to_stop}`));
+}
+
+function stopDot(latlng, color, text) {
+  return L.circleMarker(latlng, { radius: 5, color, weight: 2, fillColor: "#fff", fillOpacity: 1 })
+    .bindTooltip(esc(text), { direction: "top", offset: [0, -6] });
+}
+
+// Arrowheads spread along a leg, about one per 10 km (at least one, at most eight).
+// Angles are taken in map pixels, which keep their direction at every zoom.
+function addArrows(path, color, back) {
+  const pts = path.map((p) => map.project(L.latLng(p), 12));
+  const cum = [0];
+  for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+  const total = cum.at(-1);
+  if (!total) return;
+  const count = Math.min(8, Math.max(1, Math.round(total / 400)));
+  for (let k = 0; k < count; k++) {
+    const target = (total * (k + 0.5)) / count;
+    let i = 1;
+    while (i < cum.length - 1 && cum[i] < target) i++;
+    const a = pts[i - 1], b = pts[i];
+    const t = (target - cum[i - 1]) / (cum[i] - cum[i - 1] || 1);
+    const at = map.unproject(L.point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), 12);
+    const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
+    tripLayer.addLayer(L.marker(at, {
+      interactive: false, keyboard: false,
+      icon: L.divIcon({
+        className: "", iconSize: [14, 14],
+        html: `<div class="trip-arrow${back ? " back" : ""}" style="transform: rotate(${angle.toFixed(1)}deg)"><i style="background: ${color}"></i></div>`,
+      }),
+    }));
+  }
 }
 
 // ---------- demo ----------

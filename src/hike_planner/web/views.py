@@ -10,6 +10,7 @@ from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 
 from hike_planner import geo
+from hike_planner.network import rail
 from hike_planner.rag import geoadmin, store
 from hike_planner.tools import trains, weather
 from hike_planner.tools.registry import highlights, route_summary
@@ -108,7 +109,8 @@ def connection_json(c: trains.Connection) -> dict:
                 "departure": leg.departure.isoformat() if leg.departure else None,
                 "to_stop": leg.to_stop,
                 "arrival": leg.arrival.isoformat() if leg.arrival else None,
-                "path": leg.path,
+                # Train legs follow the tracks; other legs join their stops.
+                "path": rail.leg_path(leg.stops) if leg.line != "walk" else leg.path,
             }
             for leg in c.legs
         ],
