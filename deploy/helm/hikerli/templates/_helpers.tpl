@@ -20,6 +20,14 @@ app.kubernetes.io/component: {{ .component }}
 {{ .image.repository }}:{{ .image.tag | default .root.Chart.AppVersion }}
 {{- end -}}
 
+{{/* The Secret holding the database password, and its key. */}}
+{{- define "hikerli.dbSecret" -}}
+{{- if .Values.externalSecret.enabled -}}{{ include "hikerli.fullname" . }}-secrets{{- else -}}{{ include "hikerli.fullname" . }}-db{{- end -}}
+{{- end -}}
+{{- define "hikerli.dbPasswordKey" -}}
+{{- if .Values.externalSecret.enabled -}}DB_PASSWORD{{- else -}}password{{- end -}}
+{{- end -}}
+
 {{- define "hikerli.securityContext" -}}
 allowPrivilegeEscalation: false
 runAsNonRoot: true

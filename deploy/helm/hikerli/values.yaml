@@ -1,5 +1,24 @@
-# Public host name. Point a DNS CNAME at the cluster's router (*.apps.<cluster>).
+# Public host name. Point DNS at the cluster's router (A record to its public IP, or a
+# CNAME to *.apps.<cluster>). extraHosts are served too (Ingress only), e.g. www.
 host: hikerli.ch
+extraHosts: []
+
+# Secrets the chart needs: the API keys, the database password and the key that hashes
+# visitors' addresses.
+#  - externalSecret.enabled (GitOps): one External Secrets entry provides them all, with
+#    keys ANTHROPIC_API_KEY, VOYAGE_API_KEY, OPENROUTER_API_KEY, DB_PASSWORD (letters and
+#    digits only: it goes into a URL) and HIKE_VISITOR_KEY.
+#  - otherwise (helm install): the API keys come from app.apiKeysSecret and the chart
+#    generates the rest once (with `lookup`, which ArgoCD does not run).
+externalSecret:
+  enabled: false
+  storeKind: ClusterSecretStore
+  storeName: vault-backend
+  key: hikerli            # path in the store, e.g. secret/hikerli in Vault
+  refreshInterval: 1h
+
+# Pull secrets for private image repositories.
+imagePullSecrets: []
 
 app:
   image:
@@ -37,11 +56,17 @@ db:
     requests: {cpu: 250m, memory: 512Mi}
     limits: {memory: 1Gi}
 
+# Either an OpenShift Route (the cluster's own certificate) ...
 route:
   enabled: true
-  # For a certificate from cert-manager (with its openshift-routes add-on), e.g.
-  #   cert-manager.io/issuer-kind: ClusterIssuer
-  #   cert-manager.io/issuer-name: letsencrypt
+  annotations: {}
+
+# ... or an Ingress with a certificate from cert-manager. OpenShift turns it into an
+# edge Route and picks up the renewed certificate.
+ingress:
+  enabled: false
+  className: openshift-default
+  clusterIssuer: letsencrypt
   annotations: {}
 
 # Only the app may connect to the database.

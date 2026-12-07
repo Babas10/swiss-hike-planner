@@ -1,0 +1,32 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullname := include "hikerli.fullname" . }}
+{{- $hosts := prepend .Values.extraHosts .Values.host }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullname }}
+  labels: {{- include "hikerli.labels" . | nindent 4 }}
+  annotations:
+    cert-manager.io/cluster-issuer: {{ .Values.ingress.clusterIssuer }}
+    route.openshift.io/termination: edge
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  tls:
+    - hosts: {{- toYaml $hosts | nindent 8 }}
+      secretName: {{ $fullname }}-tls
+  rules:
+    {{- range $hosts }}
+    - host: {{ . }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullname }}-app
+                port: {name: http}
+    {{- end }}
+{{- end }}
