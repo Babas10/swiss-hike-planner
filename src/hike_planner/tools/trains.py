@@ -34,6 +34,9 @@ class Leg:
     to_stop: str
     arrival: datetime | None
     path: list[tuple[float, float]] = field(default_factory=list, repr=False)  # (lat, lon)
+    towards: str | None = None  # the line's terminus, as shown on the departure board
+    from_platform: str | None = None
+    to_platform: str | None = None
     # (stop number, lat, lon) of every stop served, to route the leg on the rail network.
     stops: list[tuple[int | None, float, float]] = field(default_factory=list, repr=False)
 
@@ -128,6 +131,9 @@ def _parse_leg(section: dict) -> Leg:
         arrival=_timestamp(section["arrival"].get("arrival")),
         path=[(lat, lon) for _, lat, lon in stops],
         stops=stops,
+        towards=(journey or {}).get("to"),
+        from_platform=section["departure"].get("platform") or None,
+        to_platform=section["arrival"].get("platform") or None,
     )
 
 

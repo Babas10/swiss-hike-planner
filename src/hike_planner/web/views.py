@@ -10,7 +10,7 @@ from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
 
 from hike_planner import geo
-from hike_planner.network import rail
+from hike_planner.network import access, rail
 from hike_planner.rag import geoadmin, store
 from hike_planner.tools import trains, weather
 from hike_planner.tools.registry import highlights, route_summary
@@ -50,8 +50,8 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
     detail = route_summary(route) | {
         "highlights": highlights(route["card"]),
         "profile": profile,
-        "start_stop": _nearest_stop(route["start_lat"], route["start_lon"]),
-        "end_stop": _nearest_stop(route["end_lat"], route["end_lon"]),
+        "start_stop": stop_for(route["start_lat"], route["start_lon"], to_hike=True),
+        "end_stop": stop_for(route["end_lat"], route["end_lon"], to_hike=False),
         "forecast": None,
         "forecast_note": None,
     }
@@ -69,23 +69,23 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
 def trip(route_id: str, origin: str, day: date, depart_after: time) -> dict:
     """Connections from `origin` to the start of the route, and back from its end.
 
-    The way back is searched from the expected finish of the earliest arrival:
-    arrival + walking time + breaks.
+    The stops are the ones with the quickest walk to the start and from the end (see
+    stop_for). The way back is searched from the earliest arrival + the walk to the
+    start + walking time and breaks + the walk from the end to the stop.
     """
     route = _route(route_id)
-    start = _nearest_stop(route["start_lat"], route["start_lon"])
-    end = _nearest_stop(route["end_lat"], route["end_lon"])
+    start = stop_for(route["start_lat"], route["start_lon"], to_hike=True)
+    end = stop_for(route["end_lat"], route["end_lon"], to_hike=False)
     if start is None or end is None:
         raise NotFound("No public transport stop near this route.")
 
     outbound = trains.find_connections(origin, start["id"], day, depart_after, limit=4)
     walk = route["hiking_time_min"]
     hike_min = walk + round(walk / 120 * BREAK_MIN_PER_2H)
-    if outbound:
-        finish = outbound[0].arrival + timedelta(minutes=hike_min)
-    else:
-        finish = datetime.combine(day, depart_after) + timedelta(minutes=hike_min)
-    back = trains.find_connections(end["id"], origin, finish.date(), finish.time(), limit=4)
+    arrive = outbound[0].arrival if outbound else datetime.combine(day, depart_after)
+    finish = arrive + timedelta(minutes=(start["walk_min"] or 0) + hike_min)
+    at_stop = finish + timedelta(minutes=end["walk_min"] or 0)
+    back = trains.find_connections(end["id"], origin, at_stop.date(), at_stop.time(), limit=4)
     return {
         "start_stop": start,
         "end_stop": end,
@@ -108,6 +108,9 @@ def connection_json(c: trains.Connection) -> dict:
                 "from_stop": leg.from_stop,
                 "departure": leg.departure.isoformat() if leg.departure else None,
                 "to_stop": leg.to_stop,
+                "towards": leg.towards,
+                "from_platform": leg.from_platform,
+                "to_platform": leg.to_platform,
                 "arrival": leg.arrival.isoformat() if leg.arrival else None,
                 # Train legs follow the tracks; other legs join their stops.
                 "path": rail.leg_path(leg.stops) if leg.line != "walk" else leg.path,
@@ -117,6 +120,25 @@ def connection_json(c: trains.Connection) -> dict:
     }
 
 
-def _nearest_stop(lat: float, lon: float) -> dict | None:
-    stops = trains.nearest_stops(lat, lon, limit=1)
-    return asdict(stops[0]) if stops else None
+# A timetable stop this close to a hike's start or end is simply the one to use.
+CLOSE_STOP_M = 400
+
+
+def stop_for(lat: float, lon: float, *, to_hike: bool) -> dict | None:
+    """The stop to get off at for a hike starting at lat/lon (to_hike), or to take after
+    one ending there: {"id", "name", "walk_min", "path"}.
+
+    A timetable stop right there wins. Otherwise the quickest walk over the trail
+    network decides, so the stop is never across a ridge. If the network has no answer
+    (a hut far from any stop), the nearest stop is kept, without a walking time.
+    """
+    near = trains.nearest_stops(lat, lon, limit=1)
+    if near and near[0].distance_m is not None and near[0].distance_m <= CLOSE_STOP_M:
+        walk = round(near[0].distance_m / access.FLAT_SPEED_MS / 60)
+        return {"id": near[0].id, "name": near[0].name, "walk_min": walk, "path": []}
+    found = access.access_stop(lat, lon, to_hike=to_hike)
+    if found:
+        return found
+    if near:
+        return {"id": near[0].id, "name": near[0].name, "walk_min": None, "path": []}
+    return None
