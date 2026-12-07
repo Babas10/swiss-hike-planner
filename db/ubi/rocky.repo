@@ -1,0 +1,20 @@
+[rocky-baseos]
+name=Rocky Linux 9 BaseOS (libraries missing from UBI)
+baseurl=https://dl.rockylinux.org/pub/rocky/9/BaseOS/$basearch/os/
+gpgcheck=1
+gpgkey=https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-9
+priority=200
+
+[rocky-appstream]
+name=Rocky Linux 9 AppStream (libraries missing from UBI)
+baseurl=https://dl.rockylinux.org/pub/rocky/9/AppStream/$basearch/os/
+gpgcheck=1
+gpgkey=https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-9
+priority=200
+
+[rocky-crb]
+name=Rocky Linux 9 CRB (libraries missing from UBI)
+baseurl=https://dl.rockylinux.org/pub/rocky/9/CRB/$basearch/os/
+gpgcheck=1
+gpgkey=https://dl.rockylinux.org/pub/rocky/RPM-GPG-KEY-Rocky-9
+priority=200

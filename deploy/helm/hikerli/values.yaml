@@ -1,0 +1,49 @@
+# Public host name. Point a DNS CNAME at the cluster's router (*.apps.<cluster>).
+host: hikerli.ch
+
+app:
+  image:
+    repository: quay.io/edubois10/hikerli-app
+    tag: ""          # defaults to the chart's appVersion
+    pullPolicy: IfNotPresent
+  replicas: 1
+  # Secret with ANTHROPIC_API_KEY and VOYAGE_API_KEY (and OPENROUTER_API_KEY for
+  # non-Claude models). Create it yourself so the keys never live in values files:
+  #   oc create secret generic hikerli-api-keys --from-env-file=.env
+  apiKeysSecret: hikerli-api-keys
+  # Spending limits (see src/hike_planner/web/limits.py).
+  questionsPerDay: 3        # per visitor
+  dailyBudgetUsd: 0.60      # all visitors together, in USD
+  # Models offered on the page; empty offers all models the keys allow.
+  models:
+    - deepseek/deepseek-v4.1-flash-1017
+    - claude-haiku-5-5
+    - claude-sonnet-5-5
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {memory: 1Gi}
+
+db:
+  image:
+    repository: quay.io/edubois10/hikerli-db
+    tag: ""
+    pullPolicy: IfNotPresent
+  user: hike
+  database: hike
+  storage:
+    size: 5Gi
+    storageClass: ""   # cluster default when empty
+  resources:
+    requests: {cpu: 250m, memory: 512Mi}
+    limits: {memory: 1Gi}
+
+route:
+  enabled: true
+  # For a certificate from cert-manager (with its openshift-routes add-on), e.g.
+  #   cert-manager.io/issuer-kind: ClusterIssuer
+  #   cert-manager.io/issuer-name: letsencrypt
+  annotations: {}
+
+# Only the app may connect to the database.
+networkPolicy:
+  enabled: true

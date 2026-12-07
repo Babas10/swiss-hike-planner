@@ -1,0 +1,6 @@
+apiVersion: v2
+name: hikerli
+description: Swiss day-hike planner (web app and Postgres with pgvector, PostGIS and pgRouting) for OpenShift.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"

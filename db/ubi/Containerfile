@@ -1,0 +1,31 @@
+# Postgres 17 with pgvector, PostGIS and pgRouting on Red Hat UBI 9.
+# Runs as any user id in group 0, as OpenShift does. Build from the repo root:
+#   podman build -f db/ubi/Containerfile -t hikerli-db .
+FROM registry.access.redhat.com/ubi9/ubi:9.7
+
+# Postgres and its extensions come from the PostgreSQL project's RPM repo (PGDG).
+# PostGIS needs a few libraries that RHEL ships but UBI does not; they come from
+# Rocky Linux 9 (rebuilt from the same sources) at a lower priority, so UBI wins.
+COPY db/ubi/rocky.repo /etc/yum.repos.d/rocky.repo
+RUN dnf -y install \
+      https://download.postgresql.org/pub/repos/yum/reporpms/EL-9-$(uname -m)/pgdg-redhat-repo-latest.noarch.rpm \
+      https://dl.fedoraproject.org/pub/epel/epel-release-latest-9.noarch.rpm \
+ && dnf -y install --setopt=install_weak_deps=False \
+      postgresql17-server postgresql17-contrib pgvector_17 postgis35_17 pgrouting_17 \
+ && dnf clean all && rm -rf /var/cache/dnf
+
+ENV PATH=/usr/pgsql-17/bin:$PATH \
+    PGDATA=/var/lib/pgsql/data/pgdata \
+    LANG=C.UTF-8
+
+COPY db/ubi/extensions.sql /docker-entrypoint-initdb.d/01-extensions.sql
+COPY db/ubi/entrypoint.sh /usr/local/bin/entrypoint.sh
+RUN mkdir -p /var/lib/pgsql/data /var/run/postgresql \
+ && chgrp -R 0 /var/lib/pgsql /var/run/postgresql \
+ && chmod -R g=u /var/lib/pgsql /var/run/postgresql /etc/passwd \
+ && chmod 755 /usr/local/bin/entrypoint.sh
+
+USER 26
+VOLUME /var/lib/pgsql/data
+EXPOSE 5432
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]

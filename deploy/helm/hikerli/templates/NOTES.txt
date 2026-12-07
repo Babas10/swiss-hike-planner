@@ -1,0 +1,14 @@
+{{- $fullname := include "hikerli.fullname" . -}}
+Hikerli is deploying to https://{{ .Values.host }}
+
+1. The app needs the API key secret "{{ .Values.app.apiKeysSecret }}":
+     oc create secret generic {{ .Values.app.apiKeysSecret }} --from-env-file=.env
+
+2. Load the data once the database is ready (a dump of the local database):
+     podman exec swiss-hike-planner_db_1 pg_dump -U hike -d hike -Fc --no-owner > hike.dump
+     oc cp hike.dump {{ $fullname }}-db-0:/var/lib/pgsql/data/hike.dump
+     oc exec {{ $fullname }}-db-0 -- pg_restore -U {{ .Values.db.user }} -d {{ .Values.db.database }} --no-owner /var/lib/pgsql/data/hike.dump
+     oc exec {{ $fullname }}-db-0 -- rm /var/lib/pgsql/data/hike.dump
+
+3. Point DNS for {{ .Values.host }} at the cluster router (CNAME to the *.apps domain;
+   at the zone apex use your DNS provider's CNAME flattening).
