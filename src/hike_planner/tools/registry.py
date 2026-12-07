@@ -247,6 +247,10 @@ def find_connections(
     return "\n".join(c.summary() for c in connections)
 
 
+# The page shows the model's reason as plain text; a cap keeps it to a reason.
+WHY_MAX_CHARS = 600
+
+
 def present_options(origin: str | None, day: str | None, options: list[dict]) -> ToolOutput:
     if not options:
         raise ToolError("Give at least one option.")
@@ -255,7 +259,9 @@ def present_options(origin: str | None, day: str | None, options: list[dict]) ->
     rows = [_route(option["route_id"]) for option in options]
     travel = _travel_times(origin, rows) if origin else {}
     shown = [
-        route_summary(row) | _travel_fields(origin, travel.get(row["id"])) | {"why": option["why"]}
+        route_summary(row)
+        | _travel_fields(origin, travel.get(row["id"]))
+        | {"why": option["why"][:WHY_MAX_CHARS]}
         for row, option in zip(rows, options, strict=True)
     ]
     return ToolOutput(
