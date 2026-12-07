@@ -25,9 +25,7 @@ spec:
               value: "postgresql://{{ .Values.db.user }}:$(DB_PASSWORD)@{{ $fullname }}-db:5432/{{ .Values.db.database }}"
             - {name: HIKE_QUESTIONS_PER_DAY, value: {{ .Values.app.questionsPerDay | quote }}}
             - {name: HIKE_DAILY_BUDGET_USD, value: {{ .Values.app.dailyBudgetUsd | quote }}}
-            {{- with .Values.app.models }}
-            - {name: HIKE_MODELS, value: {{ join "," . | quote }}}
-            {{- end }}
+            - {name: HIKE_MODEL, value: {{ .Values.app.model | quote }}}
             {{- if not .Values.externalSecret.enabled }}
             - name: HIKE_VISITOR_KEY
               valueFrom: {secretKeyRef: {name: {{ $fullname }}-db, key: visitor-key}}
@@ -41,10 +39,10 @@ spec:
           ports:
             - {name: http, containerPort: 8080}
           readinessProbe:
-            httpGet: {path: /api/models, port: http}
+            httpGet: {path: /healthz, port: http}
             periodSeconds: 10
           livenessProbe:
-            httpGet: {path: /api/models, port: http}
+            httpGet: {path: /healthz, port: http}
             initialDelaySeconds: 15
             periodSeconds: 30
           resources: {{- toYaml .Values.app.resources | nindent 12 }}

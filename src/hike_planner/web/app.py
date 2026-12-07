@@ -10,7 +10,7 @@ POST /api/options        streams server-sent events while the agent works:
     error    {"message"}
 GET  /api/routes/{id}    track, elevation profile, weather (no model involved)
 GET  /api/trip           connections there and back (no model involved)
-GET  /api/models         models that can be used with the keys in .env
+GET  /healthz            liveness for the cluster
 GET  /api/quota          questions this visitor has left today (see limits.py)
 """
 
@@ -41,13 +41,12 @@ log = logging.getLogger(__name__)
 app = FastAPI(title="Swiss hike planner")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
-# Models the public page offers: HIKE_MODELS="id,id" restricts the list.
-PUBLIC_MODELS = [m for m in os.getenv("HIKE_MODELS", ",".join(agent.MODELS)).split(",") if m]
+# The page offers no model choice: every question goes to this model.
+MODEL = os.getenv("HIKE_MODEL", agent.DEFAULT_MODEL)
 
 
 class OptionsRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
-    model: str = agent.DEFAULT_MODEL
 
 
 @app.get("/")
@@ -55,14 +54,10 @@ def index() -> FileResponse:
     return FileResponse(STATIC / "index.html")
 
 
-@app.get("/api/models")
-def models() -> list[dict]:
-    has_openrouter = bool(os.environ.get("OPENROUTER_API_KEY"))
-    return [
-        {"id": model_id, "name": name, "available": "/" not in model_id or has_openrouter}
-        for model_id, name in agent.MODELS.items()
-        if model_id in PUBLIC_MODELS
-    ]
+@app.get("/healthz")
+def healthz() -> dict:
+    """For the cluster's readiness and liveness checks: cheap, no database, no model."""
+    return {"ok": True}
 
 
 VISITOR_COOKIE = "hikerli_visitor"
@@ -103,8 +98,6 @@ async def quota(request: Request) -> JSONResponse:
 
 @app.post("/api/options")
 async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
-    if request.model not in agent.MODELS or request.model not in PUBLIC_MODELS:
-        raise HTTPException(400, f"Unknown model {request.model!r}")
     visitor = _visitor(http)
     if visitor is None:
         raise HTTPException(400, "Please reload the page and ask again.")
@@ -129,7 +122,7 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
             run = agent.plan(
                 request.question,
                 mode="options",
-                model=request.model,
+                model=MODEL,
                 on_tool=lambda name, args: emit("tool", {"name": name, "arguments": args}),
                 on_result=on_result,
             )

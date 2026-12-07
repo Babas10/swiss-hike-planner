@@ -1,6 +1,6 @@
 """Daily limits, so a public page cannot run up the model bill.
 
-Each visitor may ask HIKE_QUESTIONS_PER_DAY questions a day (default 3), and all
+Each visitor may ask HIKE_QUESTIONS_PER_DAY questions a day (default 1), and all
 visitors together may spend HIKE_DAILY_BUDGET_USD a day on models (default 0.60).
 Days follow Swiss time. Counts live in Postgres, so restarts and replicas share them.
 Visitors are stored as a keyed hash of their IP address, never the address itself.
@@ -15,7 +15,7 @@ from dataclasses import dataclass
 
 from hike_planner.rag import store
 
-QUESTIONS_PER_DAY = int(os.getenv("HIKE_QUESTIONS_PER_DAY", "3"))
+QUESTIONS_PER_DAY = int(os.getenv("HIKE_QUESTIONS_PER_DAY", "1"))
 DAILY_BUDGET_USD = float(os.getenv("HIKE_DAILY_BUDGET_USD", "0.60"))
 ENABLED = os.getenv("HIKE_LIMITS", "on") != "off"
 _KEY = os.getenv("HIKE_VISITOR_KEY", "hikerli-dev").encode()
@@ -39,6 +39,10 @@ class LimitReached(Exception):
 @dataclass
 class Quota:
     left: int | None  # questions this visitor may still ask today; None when unlimited
+
+
+def _questions(n: int) -> str:
+    return "1 question" if n == 1 else f"{n} questions"
 
 
 def visitor_id(ip: str) -> str:
@@ -81,7 +85,7 @@ def take(visitor: str) -> Quota:
         spent, asked = row["spent"], row["asked"]
         if asked >= QUESTIONS_PER_DAY:
             raise LimitReached(
-                f"You have used your {QUESTIONS_PER_DAY} questions for today. Come back tomorrow!"
+                f"You have used your {_questions(QUESTIONS_PER_DAY)} for today. Come back tomorrow!"
             )
         if spent >= DAILY_BUDGET_USD:
             raise LimitReached("Hikerli has reached its budget for today. Come back tomorrow!")

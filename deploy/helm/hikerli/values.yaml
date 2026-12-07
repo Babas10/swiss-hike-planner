@@ -35,13 +35,10 @@ app:
   #   oc create secret generic hikerli-api-keys --from-env-file=.env
   apiKeysSecret: hikerli-api-keys
   # Spending limits (see src/hike_planner/web/limits.py).
-  questionsPerDay: 3        # per visitor
+  questionsPerDay: 1        # per visitor (browser)
   dailyBudgetUsd: 0.60      # all visitors together, in USD
-  # Models offered on the page; empty offers all models the keys allow.
-  models:
-    - deepseek/deepseek-v4.1-flash-1017
-    - claude-haiku-5-5
-    - claude-sonnet-5-5
+  # The one model that answers every question (the page offers no choice).
+  model: deepseek/deepseek-v4.1-flash-1017
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
