@@ -27,11 +27,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import httpx
+from psycopg.types.json import Jsonb
 
 from hike_planner import geo
 from hike_planner.config import CACHE_DIR, ROOT, USER_AGENT
 from hike_planner.network import route as network
-from hike_planner.rag import cards, embed, store, wikidata
+from hike_planner.rag import cards, embed, geoadmin, store, wikidata
 
 log = logging.getLogger(__name__)
 
@@ -441,6 +442,7 @@ def generate(canton: str | None, limit: int | None, embed_cards: bool) -> None:
         else:
             conn.execute("DELETE FROM routes WHERE generated")
         store.upsert_routes(conn, (r.to_row() for r in routes))
+        classify_trails(conn)
         if embed_cards:
             pending = store.routes_missing_embeddings(conn)
             vectors = embed.embed_documents([row["card"] for row in pending])
@@ -451,6 +453,65 @@ def generate(canton: str | None, limit: int | None, embed_cards: bool) -> None:
     log.info("done in %.0f s", time.monotonic() - started)
 
 
+# --- Trail types of every route -------------------------------------------------------
+
+OVERLAY_STEP_M = 25
+OVERLAY_MAX_GAP_M = 30  # a track point further than this from a marked trail: off-network
+MIN_RANK_STRETCH_M = 100  # shorter bits of a harder trail type are junction noise
+
+
+def classify_trails(conn, only_missing: bool = True) -> int:
+    """Overlay every route on the trail network: metres of each trail type.
+
+    Official stages come with their own track (geo.admin), generated hikes with their
+    profile. A point every 25 m along the track takes the type of the nearest marked
+    trail within 30 m.
+    """
+    where = "WHERE trails IS NULL" if only_missing else ""
+    rows = conn.execute(f"SELECT id, generated, profile FROM routes {where}").fetchall()
+    for i, row in enumerate(rows, 1):
+        if row["generated"]:
+            points = [geo.wgs84_to_lv95(lat, lon) for _, _, lat, lon in row["profile"]]
+        else:
+            points = geoadmin.track(row["id"])
+        meters = trail_meters(conn, points)
+        hardest = max((r for r, m in meters.items() if m >= MIN_RANK_STRETCH_M), default=0)
+        conn.execute(
+            "UPDATE routes SET trails = %s, max_trail_rank = %s WHERE id = %s",
+            (Jsonb({str(r): m for r, m in meters.items()}), hardest, row["id"]),
+        )
+        if i % 500 == 0:
+            conn.commit()
+            log.info("trail types: %d / %d", i, len(rows))
+    conn.commit()
+    return len(rows)
+
+
+def trail_meters(conn, points: list[tuple[float, float]]) -> dict[int, int]:
+    if len(points) < 2:
+        return {}
+    line = "LINESTRING(" + ",".join(f"{e:.1f} {n:.1f}" for e, n in points) + ")"
+    rows = conn.execute(
+        """
+        WITH line AS (SELECT ST_GeomFromText(%(line)s, 2056) AS g),
+        samples AS (
+            SELECT (ST_DumpPoints(ST_LineInterpolatePoints(
+                g, LEAST(1.0, %(step)s / GREATEST(ST_Length(g), %(step)s)), true))).geom AS p
+            FROM line
+        )
+        SELECT e.rank, count(*) AS n
+        FROM samples
+        CROSS JOIN LATERAL (
+            SELECT rank, geom <-> p AS d FROM trail_edges ORDER BY geom <-> p LIMIT 1
+        ) e
+        WHERE e.d <= %(gap)s
+        GROUP BY e.rank
+        """,
+        {"line": line, "step": OVERLAY_STEP_M, "gap": OVERLAY_MAX_GAP_M},
+    ).fetchall()
+    return {r["rank"]: r["n"] * OVERLAY_STEP_M for r in rows}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -459,9 +520,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("-n", "--limit", type=int, help="only the first N destinations")
     parser.add_argument("--reload", action="store_true", help="reload place names and stops")
     parser.add_argument("--no-embed", action="store_true")
+    parser.add_argument(
+        "--trails", action="store_true", help="only record trail types of all routes, then stop"
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
     logging.getLogger("httpx").setLevel(logging.WARNING)
+    if args.trails:
+        with store.connect() as conn:
+            log.info(
+                "trail types recorded for %d routes", classify_trails(conn, only_missing=False)
+            )
+        return 0
     if args.reload:
         with store.connect() as conn:
             load_inputs(conn)

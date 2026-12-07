@@ -29,3 +29,9 @@ CREATE INDEX IF NOT EXISTS routes_embedding_idx
 -- one search covers both. They carry their own elevation profile: [km, alt, lat, lon].
 ALTER TABLE routes ADD COLUMN IF NOT EXISTS generated BOOLEAN NOT NULL DEFAULT false;
 ALTER TABLE routes ADD COLUMN IF NOT EXISTS profile JSONB;
+
+-- Trail types along the route, from overlaying it on the trail network (`hike-catalog
+-- --trails`): metres by type {"0": yellow, "1": red-white, "2": blue-white}, and the
+-- hardest type with a real stretch of it, for the "max_trail" search filter.
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS trails JSONB;
+ALTER TABLE routes ADD COLUMN IF NOT EXISTS max_trail_rank SMALLINT;
