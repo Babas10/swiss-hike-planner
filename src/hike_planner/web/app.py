@@ -43,6 +43,10 @@ app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # The page offers no model choice: every question goes to this model.
 MODEL = os.getenv("HIKE_MODEL", agent.DEFAULT_MODEL)
+# While the agent thinks, the stream can go quiet for a long time; proxies on the way
+# (the cluster's router, a load balancer) close idle connections. A comment line every
+# few seconds keeps the connection open and is ignored by the page.
+HEARTBEAT_S = 15.0
 
 
 class OptionsRequest(BaseModel):
@@ -147,7 +151,14 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
     threading.Thread(target=work, daemon=True).start()
 
     async def stream():
-        while (item := await events.get()) is not None:
+        while True:
+            try:
+                item = await asyncio.wait_for(events.get(), HEARTBEAT_S)
+            except TimeoutError:
+                yield ": keep-alive\n\n"
+                continue
+            if item is None:
+                break
             event, data = item
             yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 

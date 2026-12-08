@@ -4,9 +4,11 @@ kind: Route
 metadata:
   name: {{ include "hikerli.fullname" . }}
   labels: {{- include "hikerli.labels" . | nindent 4 }}
-  {{- with .Values.route.annotations }}
-  annotations: {{- toYaml . | nindent 4 }}
-  {{- end }}
+  annotations:
+    haproxy.router.openshift.io/timeout: {{ .Values.streamTimeout | quote }}
+    {{- with .Values.route.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
 spec:
   host: {{ .Values.route.host | default .Values.host }}
   to:
