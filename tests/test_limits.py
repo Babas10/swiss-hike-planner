@@ -34,3 +34,43 @@ def test_health_check_needs_nothing():
     from hike_planner.web import app as web
 
     assert TestClient(web.app).get("/healthz").json() == {"ok": True}
+
+
+def test_limit_message_thanks_the_visitor(monkeypatch):
+    monkeypatch.setattr(limits, "QUESTIONS_PER_DAY", 5)
+    message = limits.visitor_limit_message()
+    assert message.startswith("Thank you for using Hikerli!") and "5 questions" in message
+
+
+def test_quiet_streams_get_keep_alives(monkeypatch):
+    """A slow agent must not leave the stream silent long enough for a proxy to cut it."""
+    import time
+    from types import SimpleNamespace
+
+    from fastapi.testclient import TestClient
+
+    from hike_planner.web import app as web
+
+    def slow_plan(question, **kwargs):
+        time.sleep(0.3)
+        return SimpleNamespace(
+            answer="done",
+            stop_reason="end_turn",
+            cost_usd=0.0,
+            model="m",
+            tool_calls=[],
+            seconds=0.3,
+            input_tokens=0,
+            cache_read_tokens=0,
+            cache_write_tokens=0,
+            output_tokens=0,
+        )
+
+    monkeypatch.setattr(limits, "ENABLED", False)
+    monkeypatch.setattr(web, "HEARTBEAT_S", 0.05)
+    monkeypatch.setattr(web.agent, "plan", slow_plan)
+    client = TestClient(web.app)
+    client.get("/api/quota")
+    body = client.post("/api/options", json={"question": "A hike"}).text
+    assert body.count(": keep-alive") >= 2
+    assert body.rstrip().splitlines()[-2] == "event: done"

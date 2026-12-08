@@ -184,8 +184,9 @@ What the first run found, and what changed:
 
 ## Safeguards for the public site
 
-- **Spending**: each visitor (browser) may ask 1 question a day, and all visitors together may
-  spend $0.60 a day on models (both configurable). Counts live in Postgres, keyed by a
+- **Spending**: each visitor (browser) may ask 5 questions a day, and an optional daily
+  budget caps what all visitors together spend on models (off by default; both
+  configurable). Counts live in Postgres, keyed by a
   hash of an anonymous browser cookie (behind the cluster's load balancer every visitor
   shares one address). Failed runs give the question back. One model answers every
   question (`HIKE_MODEL`).

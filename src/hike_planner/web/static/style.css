@@ -245,3 +245,11 @@ select, input {
   border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px; min-width: 0; width: 100%; }
 @media (max-width: 520px) { .where { grid-template-columns: 1fr 1fr; } }
 .trip-note.warn { color: var(--accent); }
+
+/* ---------- daily limit dialog ---------- */
+
+.limit-dialog { max-width: min(420px, calc(100vw - 32px)); border: 1px solid var(--border); border-radius: 12px; padding: 24px; background: var(--panel); color: var(--text); box-shadow: var(--shadow); }
+.limit-dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+.limit-dialog h2 { margin: 0 0 8px; font-size: 1.15rem; }
+.limit-dialog p { margin: 0 0 20px; line-height: 1.5; color: var(--muted); }
+.limit-dialog button { border: 0; border-radius: 8px; padding: 8px 18px; background: var(--accent); color: #fff; cursor: pointer; }

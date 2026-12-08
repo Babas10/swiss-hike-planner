@@ -1,7 +1,7 @@
 """Daily limits, so a public page cannot run up the model bill.
 
-Each visitor may ask HIKE_QUESTIONS_PER_DAY questions a day (default 1), and all
-visitors together may spend HIKE_DAILY_BUDGET_USD a day on models (default 0.60).
+Each visitor may ask HIKE_QUESTIONS_PER_DAY questions a day (default 5). All visitors
+together may spend HIKE_DAILY_BUDGET_USD a day on models; 0 (the default) means no cap.
 Days follow Swiss time. Counts live in Postgres, so restarts and replicas share them.
 Visitors are stored as a keyed hash of their IP address, never the address itself.
 """
@@ -15,8 +15,8 @@ from dataclasses import dataclass
 
 from hike_planner.rag import store
 
-QUESTIONS_PER_DAY = int(os.getenv("HIKE_QUESTIONS_PER_DAY", "1"))
-DAILY_BUDGET_USD = float(os.getenv("HIKE_DAILY_BUDGET_USD", "0.60"))
+QUESTIONS_PER_DAY = int(os.getenv("HIKE_QUESTIONS_PER_DAY", "5"))
+DAILY_BUDGET_USD = float(os.getenv("HIKE_DAILY_BUDGET_USD", "0"))
 ENABLED = os.getenv("HIKE_LIMITS", "on") != "off"
 _KEY = os.getenv("HIKE_VISITOR_KEY", "hikerli-dev").encode()
 
@@ -43,6 +43,13 @@ class Quota:
 
 def _questions(n: int) -> str:
     return "1 question" if n == 1 else f"{n} questions"
+
+
+def visitor_limit_message() -> str:
+    return (
+        f"Thank you for using Hikerli! You have used your {_questions(QUESTIONS_PER_DAY)} "
+        "for today. Come back tomorrow to keep planning your hikes."
+    )
 
 
 def visitor_id(ip: str) -> str:
@@ -84,11 +91,12 @@ def take(visitor: str) -> Quota:
         ).fetchone()
         spent, asked = row["spent"], row["asked"]
         if asked >= QUESTIONS_PER_DAY:
+            raise LimitReached(visitor_limit_message())
+        if DAILY_BUDGET_USD > 0 and spent >= DAILY_BUDGET_USD:
             raise LimitReached(
-                f"You have used your {_questions(QUESTIONS_PER_DAY)} for today. Come back tomorrow!"
+                "Thank you for using Hikerli! It has reached its budget for today. "
+                "Come back tomorrow to keep planning your hikes."
             )
-        if spent >= DAILY_BUDGET_USD:
-            raise LimitReached("Hikerli has reached its budget for today. Come back tomorrow!")
         conn.execute(
             f"INSERT INTO daily_usage (day, visitor, questions) VALUES ({_TODAY}, %s, 1) "
             "ON CONFLICT (day, visitor) DO UPDATE SET questions = daily_usage.questions + 1",

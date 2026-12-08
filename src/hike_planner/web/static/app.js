@@ -100,7 +100,16 @@ $("ask").addEventListener("submit", async (event) => {
   try {
     await streamEvents("/api/options", { question }, handleEvent);
   } catch (err) {
-    showError(err.message);
+    if (err.limitReached) {
+      setStatus("", false);
+      document.body.className = "landing"; // nothing to show on the map
+      showLimitDialog(err.message);
+    } else if (err instanceof TypeError) {
+      // fetch and stream reads fail with a TypeError when the connection drops.
+      showError("The connection was interrupted. Please try again.");
+    } else {
+      showError(err.message);
+    }
   } finally {
     $("submit").disabled = false;
   }
@@ -113,7 +122,7 @@ async function streamEvents(url, body, onEvent) {
   if (!response.ok) {
     let detail = `Server error ${response.status}`;
     try { detail = (await response.json()).detail || detail; } catch { /* keep the status */ }
-    throw new Error(detail);
+    throw Object.assign(new Error(detail), { limitReached: response.status === 429 });
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -127,6 +136,7 @@ async function streamEvents(url, body, onEvent) {
       const raw = buffer.slice(0, cut);
       buffer = buffer.slice(cut + 2);
       const name = /^event: (.*)$/m.exec(raw)?.[1];
+      if (!name) continue; // keep-alive comments from the server
       const data = JSON.parse(/^data: (.*)$/m.exec(raw)?.[1] ?? "null");
       onEvent(name, data);
     }
@@ -182,6 +192,12 @@ function setStatus(text, busy) {
   $("status").textContent = text;
   $("status").classList.toggle("busy", busy);
 }
+
+function showLimitDialog(message) {
+  $("limit-text").textContent = message;
+  $("limit-dialog").showModal();
+}
+$("limit-close").addEventListener("click", () => $("limit-dialog").close());
 
 function showError(message) {
   setStatus("", false);
