@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from hike_planner import agent
+from hike_planner import agent, tracing
 from hike_planner.web import limits, views
 
 STATIC = Path(__file__).parent / "static"
@@ -128,13 +128,15 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
         # The agent and its tools are synchronous, so they run in a thread and
         # report progress back to the event loop through the queue.
         try:
-            run = agent.plan(
-                request.question,
-                mode="options",
-                model=MODEL,
-                on_tool=lambda name, args: emit("tool", {"name": name, "arguments": args}),
-                on_result=on_result,
-            )
+            # The visitor id is an anonymous hash of the cookie, never an IP or a name.
+            with tracing.attributes(user_id=visitor[:12], tags=["web"]):
+                run = agent.plan(
+                    request.question,
+                    mode="options",
+                    model=MODEL,
+                    on_tool=lambda name, args: emit("tool", {"name": name, "arguments": args}),
+                    on_result=on_result,
+                )
             limits.record(visitor, run.cost_usd)
             # Model, tokens and cost stay on the server: the page does not show them.
             log.info("answered %s", json.dumps(_usage(run)))

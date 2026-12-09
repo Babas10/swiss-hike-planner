@@ -28,6 +28,7 @@ from datetime import date
 import anthropic
 import httpx
 
+from hike_planner import tracing
 from hike_planner.tools.registry import ToolOutput, run_tool, tools
 
 # Cheap default while developing: about $0.001 per request vs $0.045 for Opus 5.5.
@@ -210,13 +211,16 @@ def plan(
     # Today's date goes in the user turn, not the system prompt, so the system prompt
     # and tool definitions stay byte-identical across requests and can be cached.
     user = f"Today is {today:%A %d %B %Y}.\n\n{question}"
+    trace = tracing.start(question, mode=mode, model=model)
 
     def execute(name: str, arguments: dict) -> tuple[ToolOutput, bool]:
         if on_tool:
             on_tool(name, arguments)
+        span = trace.child(name, "tool", input=arguments)
         t0 = time.monotonic()
         output, is_error = run_tool(name, arguments)
         seconds = time.monotonic() - t0
+        span.end(output=output.text, level="ERROR" if is_error else None)
         run.tool_calls.append(ToolCall(name, arguments, output.text, is_error, seconds))
         if output.data is not None:
             run.outputs[name] = output.data
@@ -224,10 +228,14 @@ def plan(
             on_result(name, output, is_error)
         return output, is_error
 
-    if "/" in model:
-        _openrouter_loop(run, system, tools(tool_names), user, effort, execute)
-    else:
-        _anthropic_loop(run, system, tools(tool_names), user, effort, execute, client)
+    try:
+        if "/" in model:
+            _openrouter_loop(run, system, tools(tool_names), user, effort, execute, trace)
+        else:
+            _anthropic_loop(run, system, tools(tool_names), user, effort, execute, client, trace)
+    except Exception as exc:
+        trace.end(level="ERROR", status_message=type(exc).__name__)
+        raise
 
     if run.stop_reason == "refusal":
         run.answer = run.answer or "The request was declined."
@@ -236,6 +244,15 @@ def plan(
     elif run.stop_reason == "max_turns":
         run.answer += "\n\n[Stopped after too many tool calls without a final answer.]"
     run.seconds = time.monotonic() - started
+    trace.end(
+        output=run.answer,
+        metadata={
+            "stop_reason": run.stop_reason,
+            "tool_calls": len(run.tool_calls),
+            "seconds": round(run.seconds, 1),
+            "cost_usd": round(run.cost_usd, 5),
+        },
+    )
     return run
 
 
@@ -250,11 +267,15 @@ def _anthropic_loop(
     effort: str,
     execute: Execute,
     client: anthropic.Anthropic | None,
+    trace: tracing.Observation = tracing.NOOP,
 ) -> None:
     client = client or anthropic.Anthropic(timeout=REQUEST_TIMEOUT_S, max_retries=2)
     messages: list[dict] = [{"role": "user", "content": user}]
     response = None
+    turn_input: list = [{"role": "system", "content": system}, *messages]
     for _ in range(MAX_TURNS):
+        generation = trace.child("model", "generation", model=run.model, input=turn_input)
+        cost_before = run.cost_usd
         response = client.beta.messages.create(
             model=run.model,
             max_tokens=16000,
@@ -269,6 +290,12 @@ def _anthropic_loop(
         )
         _add_claude_usage(run, response.usage)
         run.stop_reason = response.stop_reason or ""
+        generation.end(
+            output=[_block_summary(b) for b in response.content if b.type != "thinking"],
+            usage_details=_claude_usage_details(response.usage),
+            cost_details={"total": run.cost_usd - cost_before},
+            metadata={"stop_reason": run.stop_reason},
+        )
         # Append the full content, thinking blocks included, never an edited copy.
         messages.append({"role": "assistant", "content": response.content})
 
@@ -291,10 +318,28 @@ def _anthropic_loop(
                 )
         # All results of one turn go back in a single message.
         messages.append({"role": "user", "content": results})
+        turn_input = results
     else:
         run.stop_reason = "max_turns"
     if response is not None:
         run.answer = "\n".join(b.text for b in response.content if b.type == "text").strip()
+
+
+def _block_summary(block) -> dict:
+    if block.type == "text":
+        return {"type": "text", "text": block.text}
+    if block.type == "tool_use":
+        return {"type": "tool_use", "name": block.name, "input": block.input}
+    return {"type": block.type}
+
+
+def _claude_usage_details(usage) -> dict:
+    return {
+        "input": usage.input_tokens or 0,
+        "output": usage.output_tokens or 0,
+        "cache_read_input_tokens": getattr(usage, "cache_read_input_tokens", 0) or 0,
+        "cache_creation_input_tokens": getattr(usage, "cache_creation_input_tokens", 0) or 0,
+    }
 
 
 def _add_claude_usage(run: AgentRun, usage) -> None:
@@ -316,7 +361,13 @@ def _add_claude_usage(run: AgentRun, usage) -> None:
 
 
 def _openrouter_loop(
-    run: AgentRun, system: str, tool_defs: list[dict], user: str, effort: str, execute: Execute
+    run: AgentRun,
+    system: str,
+    tool_defs: list[dict],
+    user: str,
+    effort: str,
+    execute: Execute,
+    trace: tracing.Observation = tracing.NOOP,
 ) -> None:
     key = os.environ.get("OPENROUTER_API_KEY")
     if not key:
@@ -339,7 +390,10 @@ def _openrouter_loop(
     message: dict = {}
     headers = {"Authorization": f"Bearer {key}", "X-Title": "swiss-hike-planner"}
     with httpx.Client(timeout=REQUEST_TIMEOUT_S, headers=headers) as http:
+        turn_input: list = list(messages)
         for _ in range(MAX_TURNS):
+            generation = trace.child("model", "generation", model=run.model, input=turn_input)
+            cost_before = run.cost_usd
             body = _openrouter_request(
                 http,
                 {
@@ -355,6 +409,17 @@ def _openrouter_loop(
             choice = body["choices"][0]
             message = choice["message"]
             run.stop_reason = choice.get("finish_reason") or ""
+            usage = body.get("usage") or {}
+            generation.end(
+                output={k: message.get(k) for k in ("content", "tool_calls") if message.get(k)},
+                usage_details={
+                    "input": usage.get("prompt_tokens") or 0,
+                    "output": usage.get("completion_tokens") or 0,
+                },
+                cost_details={"total": run.cost_usd - cost_before},
+                metadata={"stop_reason": run.stop_reason},
+            )
+            turn_count = len(messages)
             # Keep the whole message (reasoning details included) for the next turn.
             messages.append(message)
             calls = message.get("tool_calls") or []
@@ -370,6 +435,7 @@ def _openrouter_loop(
                     text = output.text
                 content = f"Error: {text}" if is_error else text
                 messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+            turn_input = messages[turn_count + 1 :]  # this turn's tool results
         else:
             run.stop_reason = "max_turns"
     run.answer = (message.get("content") or "").strip()

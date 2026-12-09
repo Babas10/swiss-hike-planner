@@ -9,6 +9,7 @@ dependencies = [
     "anthropic",
     "fastapi",
     "httpx",
+    "langfuse",
     "numpy",
     "pgvector",
     "psycopg[binary]",
