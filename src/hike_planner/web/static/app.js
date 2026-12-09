@@ -164,11 +164,6 @@ function handleEvent(name, data) {
   } else if (name === "done") {
     setStatus(data.answer || "", false);
     showQuota(data.left);
-    const u = data.usage;
-    $("usage").textContent =
-      `${u.model} · ${u.tool_calls} tool calls · ${u.seconds} s · ` +
-      `${u.input_tokens.toLocaleString()} tokens in (${u.cached_tokens.toLocaleString()} cached), ` +
-      `${u.output_tokens.toLocaleString()} out · $${u.cost_usd.toFixed(4)}`;
     if (!state.routes.length) setStatus(data.answer || "No routes found. Try rephrasing.", false);
   } else if (name === "error") {
     showError(data.message);
@@ -180,7 +175,6 @@ function handleEvent(name, data) {
 function resetResults() {
   Object.assign(state, { routes: [], picked: false, origin: null, day: null, selected: null, trips: {} });
   $("cards").innerHTML = "";
-  $("usage").textContent = "";
   $("error").hidden = true;
   pinsLayer.clearLayers();
   routeLayer.clearLayers();

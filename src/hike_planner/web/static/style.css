@@ -92,7 +92,6 @@ select, input {
   animation: spin 0.8s linear infinite; vertical-align: -1px;
 }
 @keyframes spin { to { transform: rotate(360deg); } }
-.usage { color: var(--muted); font-size: 0.75rem; margin: 12px 0 0; }
 .error { color: var(--accent); }
 
 .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }

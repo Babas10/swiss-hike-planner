@@ -74,3 +74,4 @@ def test_quiet_streams_get_keep_alives(monkeypatch):
     body = client.post("/api/options", json={"question": "A hike"}).text
     assert body.count(": keep-alive") >= 2
     assert body.rstrip().splitlines()[-2] == "event: done"
+    assert "cost_usd" not in body and '"model"' not in body  # the page never sees them

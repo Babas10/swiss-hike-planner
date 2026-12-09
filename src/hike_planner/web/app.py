@@ -6,7 +6,7 @@ POST /api/options        streams server-sent events while the agent works:
     tool     {"name", "arguments"}                    before each tool call
     routes   {"routes": [...]}                        search results or custom routes, shown at once
     options  {"origin", "day", "options": [...]}      the model's picks, with a reason each
-    done     {"answer", "usage"}
+    done     {"answer", "left"}
     error    {"message"}
 GET  /api/routes/{id}    track, elevation profile, weather (no model involved)
 GET  /api/trip           connections there and back (no model involved)
@@ -37,6 +37,11 @@ from hike_planner.web import limits, views
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger(__name__)
+if not log.handlers:  # uvicorn configures only its own loggers; print ours too
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(levelname)s:     %(name)s %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
 
 app = FastAPI(title="Swiss hike planner")
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
@@ -131,12 +136,13 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
                 on_result=on_result,
             )
             limits.record(visitor, run.cost_usd)
+            # Model, tokens and cost stay on the server: the page does not show them.
+            log.info("answered %s", json.dumps(_usage(run)))
             emit(
                 "done",
                 {
                     "answer": run.answer,
                     "stop_reason": run.stop_reason,
-                    "usage": _usage(run),
                     "left": left.left,
                 },
             )
