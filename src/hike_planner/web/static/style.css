@@ -73,6 +73,7 @@ textarea:focus, input:focus, select:focus { outline: 2px solid var(--hike); outl
 .chip:hover { background: var(--border); }
 .ask-row { display: flex; gap: 10px; align-items: end; margin-top: 10px; }
 .quota { font-size: 0.75rem; color: var(--muted); align-self: center; flex: 1; min-width: 0; }
+.privacy { font-size: 0.7rem; color: var(--muted); margin: 6px 0 0; }
 select, input {
   font: inherit; font-size: 0.88rem; color: var(--text); background: var(--bg);
   border: 1px solid var(--border); border-radius: 8px; padding: 7px 8px; min-width: 0;
