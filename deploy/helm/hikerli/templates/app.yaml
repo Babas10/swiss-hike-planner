@@ -26,6 +26,10 @@ spec:
             - {name: HIKE_QUESTIONS_PER_DAY, value: {{ .Values.app.questionsPerDay | quote }}}
             - {name: HIKE_DAILY_BUDGET_USD, value: {{ .Values.app.dailyBudgetUsd | quote }}}
             - {name: HIKE_MODEL, value: {{ .Values.app.model | quote }}}
+            {{- with .Values.app.langfuseUrl }}
+            - {name: LANGFUSE_BASE_URL, value: {{ . | quote }}}  # keys come from the secret
+            - {name: LANGFUSE_TRACING_ENVIRONMENT, value: production}
+            {{- end }}
             {{- if not .Values.externalSecret.enabled }}
             - name: HIKE_VISITOR_KEY
               valueFrom: {secretKeyRef: {name: {{ $fullname }}-db, key: visitor-key}}

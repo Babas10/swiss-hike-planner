@@ -39,6 +39,9 @@ app:
   dailyBudgetUsd: 0         # all visitors together, in USD; 0 means no cap
   # The one model that answers every question (the page offers no choice).
   model: deepseek/deepseek-v4.1-flash-1017
+  # Langfuse server for traces (empty: tracing off). LANGFUSE_PUBLIC_KEY and
+  # LANGFUSE_SECRET_KEY come with the API keys (Vault secret/hikerli).
+  langfuseUrl: ""
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
