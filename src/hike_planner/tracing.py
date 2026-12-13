@@ -35,6 +35,10 @@ class Observation:
     def __init__(self, obs: Any = None) -> None:
         self._obs = obs
 
+    @property
+    def trace_id(self) -> str | None:
+        return getattr(self._obs, "trace_id", None)
+
     def child(self, name: str, as_type: str, **fields: Any) -> Observation:
         if self._obs is None:
             return NOOP
@@ -86,3 +90,18 @@ def attributes(**attrs: Any) -> contextlib.AbstractContextManager:
     except Exception:
         log.warning("tracing failed", exc_info=True)
         return contextlib.nullcontext()
+
+
+def score(trace_id: str, name: str, value: float, comment: str | None = None) -> bool:
+    """Attach a score to a trace (a visitor's rating, say). False if tracing is off or fails."""
+    client = _client()
+    if client is None:
+        return False
+    try:
+        client.create_score(
+            name=name, value=value, trace_id=trace_id, data_type="BOOLEAN", comment=comment or None
+        )
+        return True
+    except Exception:
+        log.warning("tracing failed", exc_info=True)
+        return False

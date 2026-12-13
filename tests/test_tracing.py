@@ -79,3 +79,22 @@ def test_tracing_is_off_without_keys(monkeypatch):
     tracing._client.cache_clear()
     assert tracing.start("q") is tracing.NOOP
     tracing.NOOP.child("x", "tool").end(output="ignored")  # no error
+
+
+def test_feedback_tokens_belong_to_one_visitor():
+    from hike_planner.web import app
+
+    token = app.feedback_token("visitor-a", "abc123")
+    assert app.trace_from_token("visitor-a", token) == "abc123"
+    assert app.trace_from_token("visitor-b", token) is None
+    assert app.trace_from_token("visitor-a", "abc123.forged") is None
+    assert app.trace_from_token("visitor-a", token.replace("abc123", "other1")) is None
+
+
+def test_scores_are_skipped_without_keys(monkeypatch):
+    from hike_planner import tracing
+
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    tracing._client.cache_clear()
+    assert tracing.score("abc", "user-feedback", 1) is False
+    assert tracing.NOOP.trace_id is None

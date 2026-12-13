@@ -181,6 +181,7 @@ class AgentRun:
     cost_usd: float = 0.0
     seconds: float = 0.0
     outputs: dict[str, dict] = field(default_factory=dict)  # tool name -> last data for the page
+    trace_id: str | None = None  # Langfuse trace, when tracing is on
 
 
 ToolHook = Callable[[str, dict], None]
@@ -212,6 +213,7 @@ def plan(
     # and tool definitions stay byte-identical across requests and can be cached.
     user = f"Today is {today:%A %d %B %Y}.\n\n{question}"
     trace = tracing.start(question, mode=mode, model=model)
+    run.trace_id = trace.trace_id
 
     def execute(name: str, arguments: dict) -> tuple[ToolOutput, bool]:
         if on_tool:

@@ -12,11 +12,14 @@ GET  /api/routes/{id}    track, elevation profile, weather (no model involved)
 GET  /api/trip           connections there and back (no model involved)
 GET  /healthz            liveness for the cluster
 GET  /api/quota          questions this visitor has left today (see limits.py)
+POST /api/feedback       a visitor's 👍 / 👎 on an answer, recorded as a Langfuse score
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import os
@@ -56,6 +59,27 @@ HEARTBEAT_S = 15.0
 
 class OptionsRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
+
+
+class FeedbackRequest(BaseModel):
+    token: str = Field(min_length=10, max_length=200)
+    helpful: bool
+    comment: str = Field(default="", max_length=500)
+
+
+# Feedback tokens tie a rating to the visitor who got the answer, so nobody can score
+# traces they never saw. A restart makes older tokens invalid, which is fine.
+FEEDBACK_KEY = os.getenv("FEEDBACK_KEY", "").encode() or secrets.token_bytes(32)
+
+
+def feedback_token(visitor: str, trace_id: str) -> str:
+    mac = hmac.new(FEEDBACK_KEY, f"{visitor}:{trace_id}".encode(), hashlib.sha256).hexdigest()
+    return f"{trace_id}.{mac[:32]}"
+
+
+def trace_from_token(visitor: str, token: str) -> str | None:
+    trace_id, _, _ = token.partition(".")
+    return trace_id if hmac.compare_digest(token, feedback_token(visitor, trace_id)) else None
 
 
 @app.get("/")
@@ -146,6 +170,7 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
                     "answer": run.answer,
                     "stop_reason": run.stop_reason,
                     "left": left.left,
+                    "feedback": feedback_token(visitor, run.trace_id) if run.trace_id else None,
                 },
             )
         except Exception:
@@ -171,6 +196,18 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
             yield f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False, default=str)}\n\n"
 
     return StreamingResponse(stream(), media_type="text/event-stream")
+
+
+@app.post("/api/feedback", status_code=204)
+async def feedback(request: FeedbackRequest, http: Request) -> None:
+    visitor = _visitor(http)
+    trace_id = trace_from_token(visitor, request.token) if visitor else None
+    if trace_id is None:
+        raise HTTPException(403, "This answer can no longer be rated.")
+    await run_in_threadpool(
+        tracing.score, trace_id, "user-feedback", 1 if request.helpful else 0,
+        request.comment.strip() or None,
+    )
 
 
 @app.get("/api/routes/{route_id}")

@@ -56,6 +56,7 @@ def test_quiet_streams_get_keep_alives(monkeypatch):
         return SimpleNamespace(
             answer="done",
             stop_reason="end_turn",
+            trace_id=None,
             cost_usd=0.0,
             model="m",
             tool_calls=[],
