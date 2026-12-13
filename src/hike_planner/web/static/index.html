@@ -9,60 +9,63 @@
 </head>
 <body class="landing">
 <main class="layout">
-  <aside id="history" class="history" aria-label="Your searches" hidden>
+  <aside id="history" class="history" aria-label="Your searches" data-i18n-label hidden>
     <div class="history-head">
-      <h2>Your searches</h2>
-      <button type="button" id="history-close" class="icon-button history-close" aria-label="Close searches">Close</button>
+      <h2 data-i18n>Your searches</h2>
+      <button type="button" id="history-close" class="icon-button history-close" aria-label="Close searches" data-i18n-label><span data-i18n>Close</span></button>
     </div>
     <ol id="history-list" class="history-list"></ol>
-    <p class="history-note">Kept in this browser only. <button type="button" id="history-clear" class="link-button">Clear</button></p>
+    <p class="history-note"><span data-i18n>Kept in this browser only.</span> <button type="button" id="history-clear" class="link-button" data-i18n>Clear</button></p>
   </aside>
   <section class="map-wrap">
     <div id="map"></div>
     <div id="elevation" class="elevation" hidden>
       <div class="elevation-head">
         <span id="elevation-title"></span>
-        <button type="button" id="elevation-close" class="icon-button" aria-label="Close elevation profile">Close</button>
+        <button type="button" id="elevation-close" class="icon-button" aria-label="Close elevation profile" data-i18n-label><span data-i18n>Close</span></button>
       </div>
       <div id="elevation-chart"></div>
     </div>
-    <p id="map-hint" class="map-hint" hidden>Tap or hover the round stops for times and platforms.</p>
+    <p id="map-hint" class="map-hint" data-i18n hidden>Tap or hover the round stops for times and platforms.</p>
   </section>
 
   <section class="panel" id="panel">
     <header class="brand">
       <div class="brand-row">
-        <h1>Swiss Hike Planner</h1>
-        <button type="button" id="history-open" class="secondary history-open" hidden>Your searches</button>
+        <h1 data-i18n>Swiss Hike Planner</h1>
+        <button type="button" id="history-open" class="secondary history-open" data-i18n hidden>Your searches</button>
+        <select id="lang" class="lang" aria-label="Language" data-i18n-label>
+          <option value="en">EN</option><option value="de">DE</option><option value="fr">FR</option><option value="it">IT</option>
+        </select>
       </div>
-      <p class="tagline">Describe the hike you want. Official routes, mountain weather and live timetables.</p>
+      <p class="tagline" data-i18n>Describe the hike you want. Official routes, mountain weather and live timetables.</p>
     </header>
 
     <div id="summary" class="search-summary">
       <span id="summary-text"></span>
-      <button type="button" id="edit-search" class="secondary">Change search</button>
+      <button type="button" id="edit-search" class="secondary" data-i18n>Change search</button>
     </div>
 
     <form id="ask" class="ask">
-      <fieldset class="seg" aria-label="Getting there">
-        <legend>Getting there</legend>
-        <label><input type="radio" name="travel" value="transit" checked><span>Public transport</span></label>
-        <label><input type="radio" name="travel" value="car"><span>Car</span></label>
+      <fieldset class="seg">
+        <legend data-i18n>Getting there</legend>
+        <label><input type="radio" name="travel" value="transit" checked><span data-i18n>Public transport</span></label>
+        <label><input type="radio" name="travel" value="car"><span data-i18n>Car</span></label>
       </fieldset>
       <div class="where">
-        <label>From <input id="from" required maxlength="60" value="Zürich" autocomplete="off"></label>
-        <label>Max. travel
+        <label><span data-i18n>From</span> <input id="from" required maxlength="60" value="Zürich" autocomplete="off"></label>
+        <label><span data-i18n>Max. travel</span>
           <select id="reach">
             <option value="1">1 h</option>
             <option value="1.5">1 h 30</option>
             <option value="2" selected>2 h</option>
             <option value="3">3 h</option>
-            <option value="">any</option>
+            <option value="" data-i18n>any</option>
           </select>
         </label>
-        <label>Canton
+        <label><span data-i18n>Canton</span>
           <select id="canton">
-            <option value="">any</option>
+            <option value="" data-i18n>any</option>
             <option value="AG">AG</option>
             <option value="AI">AI</option>
             <option value="AR">AR</option>
@@ -91,45 +94,50 @@
             <option value="ZH">ZH</option>
           </select>
         </label>
-        <label>Day <input id="day" type="date" required></label>
+        <label><span data-i18n>Day</span> <input id="day" type="date" required></label>
       </div>
-      <fieldset class="seg" aria-label="Difficulty">
-        <legend>Climb</legend>
-        <label><input type="radio" name="level" value="easy"><span>Easy <small>~200 m</small></span></label>
-        <label><input type="radio" name="level" value="medium" checked><span>Medium <small>500–1000 m</small></span></label>
-        <label><input type="radio" name="level" value="hard"><span>Hard <small>1000 m +</small></span></label>
+      <fieldset class="seg">
+        <legend data-i18n>Climb</legend>
+        <label><input type="radio" name="level" value="easy"><span><span data-i18n>Easy</span> <small>~200 m</small></span></label>
+        <label><input type="radio" name="level" value="medium" checked><span><span data-i18n>Medium</span> <small>500–1000 m</small></span></label>
+        <label><input type="radio" name="level" value="hard"><span><span data-i18n>Hard</span> <small>1000 m +</small></span></label>
       </fieldset>
-      <fieldset class="seg" aria-label="Walking time">
-        <legend>Walking time</legend>
+      <fieldset class="seg">
+        <legend data-i18n>Walking time</legend>
         <label><input type="radio" name="hours" value="short"><span>&lt; 2 h</span></label>
         <label><input type="radio" name="hours" value="half" checked><span>2–4 h</span></label>
         <label><input type="radio" name="hours" value="long"><span>4–6 h</span></label>
-        <label><input type="radio" name="hours" value="any"><span>any</span></label>
+        <label><input type="radio" name="hours" value="any"><span data-i18n>any</span></label>
       </fieldset>
-      <textarea id="question" rows="2" maxlength="600"
+      <textarea id="question" rows="2" maxlength="600" data-i18n-placeholder
         placeholder="Anything else? e.g. lake view, a gorge, a mountain hut for lunch, back by 18:00"></textarea>
       <div class="ask-row">
         <span id="quota" class="quota" hidden></span>
-        <button id="submit" type="submit">Find hikes</button>
+        <button id="submit" type="submit" data-i18n>Find hikes</button>
       </div>
-      <p class="privacy">Questions are recorded to improve the planner. Please leave out personal details.</p>
+      <p class="privacy" data-i18n>Questions are recorded to improve the planner. Please leave out personal details.</p>
     </form>
 
     <div id="results" class="results">
-      <nav id="tabs" class="tabs" role="tablist" aria-label="Hikes" hidden></nav>
+      <nav id="tabs" class="tabs" role="tablist" aria-label="Hikes" data-i18n-label hidden></nav>
       <div id="list-view" role="tabpanel">
         <p id="status" class="status" aria-live="polite"></p>
         <form id="feedback" class="feedback" hidden>
           <div class="feedback-ask">
-            <span>Were these hikes useful?</span>
-            <button type="button" class="vote" data-helpful="1" aria-label="Yes, useful">👍</button>
-            <button type="button" class="vote" data-helpful="0" aria-label="Not useful">👎</button>
+            <span data-i18n>Were these hikes useful?</span>
+            <button type="button" class="vote" data-helpful="1" aria-label="Yes, useful" data-i18n-label>👍</button>
+            <button type="button" class="vote" data-helpful="0" aria-label="Not useful" data-i18n-label>👎</button>
           </div>
           <div class="feedback-more" hidden>
-            <textarea id="feedback-comment" rows="2" maxlength="500" placeholder="What was missing or wrong? (optional)"></textarea>
-            <button type="submit" class="secondary">Send</button>
+            <textarea id="feedback-comment" rows="2" maxlength="500" data-i18n-placeholder placeholder="What was missing or wrong? (optional)"></textarea>
+            <button type="submit" class="secondary" data-i18n>Send</button>
           </div>
-          <p class="feedback-thanks" hidden>Thanks, that helps improve the planner.</p>
+          <p class="feedback-thanks" data-i18n hidden>Thanks, that helps improve the planner.</p>
+        </form>
+        <form id="refine" class="refine" hidden>
+          <input id="refine-text" maxlength="300" autocomplete="off" aria-label="Refine the suggestions" data-i18n-label data-i18n-placeholder
+            placeholder="Refine: shorter, less climbing, near Lucerne…">
+          <button type="submit" class="secondary" data-i18n>Refine</button>
         </form>
         <ol id="cards" class="cards"></ol>
         <p id="error" class="error" hidden></p>
@@ -140,9 +148,9 @@
 </main>
 
 <dialog id="limit-dialog" class="limit-dialog" aria-labelledby="limit-title">
-  <h2 id="limit-title">See you tomorrow</h2>
+  <h2 id="limit-title" data-i18n>See you tomorrow</h2>
   <p id="limit-text"></p>
-  <button type="button" id="limit-close">Close</button>
+  <button type="button" id="limit-close" data-i18n>Close</button>
 </dialog>
 
 <template id="card-template">
@@ -159,6 +167,7 @@
 </template>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="/static/i18n.js"></script>
 <script src="/static/app.js"></script>
 </body>
 </html>

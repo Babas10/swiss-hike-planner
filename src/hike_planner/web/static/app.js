@@ -24,13 +24,19 @@ L.tileLayer(`${WMTS}/ch.swisstopo.swisstlm3d-wanderwege/default/current/3857/{z}
 // Closed and diverted trails (cantons via the roads office): red dashes, once zoomed in.
 L.tileLayer.wms("https://wms.geo.admin.ch/", {
   layers: "ch.astra.wanderland-sperrungen_umleitungen", format: "image/png", transparent: true,
-  minZoom: 11, maxZoom: 18, detectRetina: true,
+  minZoom: 13, maxZoom: 18, detectRetina: true, // from 13 only: zoomed out, the markers clutter the map
 }).addTo(map);
 
 const pinsLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 const tripLayer = L.layerGroup().addTo(map);
 let cursor = null; // marker that follows the elevation chart
+
+// ---------- language ----------
+
+translatePage();
+$("lang").value = LANG;
+$("lang").addEventListener("change", (e) => setLang(e.target.value));
 
 // ---------- state ----------
 
@@ -79,6 +85,7 @@ function composeQuestion() {
   if (hours) parts.push(`Walking time ${hours}.`);
   const extra = $("question").value.trim();
   if (extra) parts.push(`Other wishes: "${extra}"`);
+  if (LANG !== "en") parts.push(`Write the answer and each option's reason in ${LANG_NAMES[LANG]}.`);
   return parts.join(" ");
 }
 $("question").addEventListener("keydown", (e) => {
@@ -91,39 +98,57 @@ async function loadQuota() {
 }
 function showQuota(left) {
   if (left === null || left === undefined) return;
-  $("quota").textContent = left === 0 ? "No questions left today, come back tomorrow"
-    : left === 1 ? "1 question left today" : `${left} questions left today`;
+  $("quota").textContent = left === 0 ? t("No questions left today, come back tomorrow")
+    : left === 1 ? t("1 question left today") : t("{n} questions left today", { n: left });
   $("quota").hidden = false;
 }
 
-$("ask").addEventListener("submit", async (event) => {
+$("ask").addEventListener("submit", (event) => {
   event.preventDefault();
-  const question = composeQuestion();
+  runSearch(composeQuestion(), readForm());
+});
+
+// A follow-up on the hikes shown: the same request plus what to change. It costs a question.
+$("refine").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const change = $("refine-text").value.trim();
+  if (!change || !state.question) return;
+  const shown = state.routes.map((r) => r.title).join("; ");
+  const question = `${state.question}\n\nFollow-up: the hiker saw these suggestions (${shown}) and asks: "${change}". ` +
+    "Search again with this change, keeping the rest of the request; suggest other hikes unless they ask to keep one.";
+  const previous = loadSearches().find((e) => e.id === state.current);
+  const form = { ...state.form, question: [state.form?.question?.trim(), change].filter(Boolean).join(" → ") };
+  runSearch(question, form, previous);
+});
+
+async function runSearch(question, form, previous = null) {
   document.body.classList.replace("landing", "explore");
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
-  Object.assign(state, { travel: picked("travel"), origin: $("from").value.trim(), day: $("day").value, form: readForm() });
+  Object.assign(state, { travel: form.travel, origin: form.from.trim(), day: form.day, form, question });
   document.body.classList.remove("editing");
   renderSummary();
   $("submit").disabled = true;
-  setStatus("Reading your request", true);
+  setStatus(t("Reading your request"), true);
   try {
     await streamEvents("/api/options", { question }, handleEvent);
   } catch (err) {
     if (err.limitReached) {
       setStatus("", false);
-      document.body.classList.replace("explore", "landing"); // nothing to show on the map
-      showLimitDialog(err.message);
+      // Nothing new to show: back to the hikes before, or to the start page.
+      if (previous) openSearch(previous);
+      else document.body.classList.replace("explore", "landing");
+      showLimitDialog(serverText(err.message));
     } else if (err instanceof TypeError) {
       // fetch and stream reads fail with a TypeError when the connection drops.
-      showError("The connection was interrupted. Please try again.");
+      showError(t("The connection was interrupted. Please try again."));
     } else {
-      showError(err.message);
+      showError(serverText(err.message));
     }
   } finally {
     $("submit").disabled = false;
   }
-});
+}
 
 async function streamEvents(url, body, onEvent) {
   const response = await fetch(url, {
@@ -155,16 +180,18 @@ async function streamEvents(url, body, onEvent) {
 
 function handleEvent(name, data) {
   if (name === "tool") {
-    if (data.name === "search_routes") setStatus(`Searching routes: “${data.arguments.query}”`, true);
-    else if (data.name === "plan_custom_route") setStatus(`Routing on the trail network: ${data.arguments.places.join(" → ")}`, true);
-    else if (data.name === "plan_loop") setStatus(`Building a loop from ${data.arguments.start}${data.arguments.hours ? ` (about ${data.arguments.hours} h)` : ""}`, true);
-    else if (data.name === "present_options") setStatus("Choosing the best options", true);
+    if (data.name === "search_routes") setStatus(t("Searching routes: “{q}”", { q: data.arguments.query }), true);
+    else if (data.name === "plan_custom_route") setStatus(t("Routing on the trail network: {places}", { places: data.arguments.places.join(" → ") }), true);
+    else if (data.name === "plan_loop") setStatus(data.arguments.hours
+      ? t("Building a loop from {start} (about {h} h)", { start: data.arguments.start, h: data.arguments.hours })
+      : t("Building a loop from {start}", { start: data.arguments.start }), true);
+    else if (data.name === "present_options") setStatus(t("Choosing the best options"), true);
   } else if (name === "routes" && !state.picked) {
     // Search results: show them right away as candidates, without duplicates.
     const known = new Set(state.routes.map((r) => r.id));
     state.routes.push(...data.routes.filter((r) => !known.has(r.id)));
     renderCards();
-    setStatus("Found routes, choosing the best", true);
+    setStatus(t("Found routes, choosing the best"), true);
   } else if (name === "options") {
     state.picked = true;
     state.origin ||= data.origin; // the form's place, not the agent's wording of it
@@ -175,11 +202,12 @@ function handleEvent(name, data) {
   } else if (name === "done") {
     setStatus(data.answer || "", false);
     askFeedback(state.routes.length ? data.feedback : null);
+    $("refine").hidden = !(state.routes.length && state.question && !state.demo);
     if (state.form && !state.demo && state.picked && state.routes.length) saveSearch(data.answer || "");
     showQuota(data.left);
-    if (!state.routes.length) setStatus(data.answer || "No routes found. Try rephrasing.", false);
+    if (!state.routes.length) setStatus(data.answer || t("No routes found. Try rephrasing."), false);
   } else if (name === "error") {
-    showError(data.message);
+    showError(serverText(data.message));
   }
 }
 
@@ -188,7 +216,7 @@ function handleEvent(name, data) {
 function resetResults() {
   Object.assign(state, {
     routes: [], picked: false, origin: null, day: null, selected: null, trips: {}, details: {},
-    current: null, tabs: [], view: "list",
+    current: null, tabs: [], view: "list", leave: null,
   });
   $("cards").innerHTML = "";
   $("error").hidden = true;
@@ -199,6 +227,8 @@ function resetResults() {
   renderTabs();
   showPane();
   askFeedback(null);
+  $("refine").hidden = true;
+  $("refine-text").value = "";
 }
 
 function setStatus(text, busy) {
@@ -212,6 +242,13 @@ function showLimitDialog(message) {
 }
 $("limit-close").addEventListener("click", () => $("limit-dialog").close());
 
+// Messages from the server are in English: translate the ones the page knows.
+function serverText(message) {
+  const used = /You have used your (\d+) questions? for today/.exec(message || "");
+  if (used) return t("Thank you for using Hikerli! You have used your {n} questions for today. Come back tomorrow to keep planning your hikes.", { n: used[1] });
+  return t(message || "");
+}
+
 function showError(message) {
   setStatus("", false);
   $("error").textContent = message;
@@ -223,10 +260,10 @@ function showError(message) {
 // After a search the form folds into one line; "Change search" opens it again.
 function renderSummary() {
   const f = state.form || readForm();
-  const short = new Date(`${state.day || f.day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  const short = shortDay(state.day || f.day);
   $("summary-text").innerHTML = [
-    `<b>${esc(f.from)}</b>${f.travel === "car" ? " by car" : ""}`, esc(short), LEVELS[f.level],
-    HOURS[f.hours], f.question?.trim() ? `“${esc(f.question.trim())}”` : "",
+    `<b>${esc(f.from)}</b>${f.travel === "car" ? ` ${t("by car")}` : ""}`, esc(short), levelName(f.level),
+    hoursName(f.hours), f.question?.trim() ? `“${esc(f.question.trim())}”` : "",
   ].filter(Boolean).join(" · ");
 }
 $("edit-search").addEventListener("click", () => {
@@ -244,7 +281,7 @@ function renderCards() {
     li.classList.toggle("candidate", !state.picked);
     li.querySelector(".num").textContent = i + 1;
     li.querySelector(".card-title").textContent = route.title;
-    if (route.custom) li.querySelector(".card-title").insertAdjacentHTML("beforeend", ` <span class="tag" title="Built on the marked trail network, not a signposted route">Trail network</span>`);
+    if (route.custom) li.querySelector(".card-title").insertAdjacentHTML("beforeend", ` <span class="tag" title="${t("Built on the marked trail network, not a signposted route")}">${t("Trail network")}</span>`);
     li.querySelector(".stats").innerHTML = statsHtml(route);
     li.querySelector(".why").textContent = route.why || "";
     li.querySelector(".card-head").addEventListener("click", () => selectRoute(route.id));
@@ -272,8 +309,8 @@ function statsHtml(r) {
   return `<span><b>${r.distance_km}</b> km</span>` +
     `<span><b>+${r.ascent_m}</b> m / <b>−${r.descent_m}</b> m</span>` +
     `<span>⏱ <b>${duration(r.hiking_time_min)}</b></span>` +
-    `<span>highest <b>${r.max_alt_m}</b> m</span>` +
-    (r.travel_min ? `<span title="Public transport, Saturday morning"><b>${duration(r.travel_min)}</b> from ${esc(r.travel_from)}</span>` : "") +
+    `<span>${t("highest")} <b>${r.max_alt_m}</b> m</span>` +
+    (r.travel_min ? `<span title="${t("Public transport, Saturday morning")}"><b>${duration(r.travel_min)}</b> ${t("from {place}", { place: esc(r.travel_from) })}</span>` : "") +
     trailsHtml(r.trails);
 }
 
@@ -283,7 +320,7 @@ function trailsHtml(trails) {
   if (!trails) return "";
   return Object.entries(TRAIL_TYPES)
     .filter(([rank]) => (trails[rank] || 0) >= 100)
-    .map(([rank, [name, title]]) => `<span class="trail trail-${name}" title="${title}"><b>${(trails[rank] / 1000).toFixed(1)}</b> km ${name}</span>`)
+    .map(([rank, [name, title]]) => `<span class="trail trail-${name}" title="${t(title)}"><b>${(trails[rank] / 1000).toFixed(1)}</b> km ${t(name)}</span>`)
     .join("");
 }
 
@@ -319,8 +356,8 @@ function renderTabs() {
   nav.hidden = !state.tabs.length;
   const tab = (view, inner, closable) => `<span class="tab ${state.view === view ? "on" : ""}">
       <button type="button" role="tab" class="tab-open" data-view="${esc(view)}" aria-selected="${state.view === view}">${inner}</button>
-      ${closable ? `<button type="button" class="tab-close" data-close="${esc(view)}" aria-label="Close">×</button>` : ""}</span>`;
-  nav.innerHTML = tab("list", `Hikes <span class="tab-count">${state.routes.length}</span>`, false) +
+      ${closable ? `<button type="button" class="tab-close" data-close="${esc(view)}" aria-label="${t("Close")}">×</button>` : ""}</span>`;
+  nav.innerHTML = tab("list", `${t("Hikes")} <span class="tab-count">${state.routes.length}</span>`, false) +
     state.tabs.map((id) => tab(id, `<span class="tab-num">${routeNumber(id)}</span><span class="tab-title" title="${esc(routeById(id)?.title || id)}">${esc(shortTitle(routeById(id)?.title || id))}</span>`, true)).join("");
   nav.querySelectorAll(".tab-open").forEach((b) => b.addEventListener("click", () => {
     state.view = b.dataset.view;
@@ -348,10 +385,10 @@ async function showPane() {
   view.scrollTop = 0;
   $("panel").scrollTop = 0;
   if (!state.details[id]) {
-    view.innerHTML = `<p class="trip-note">Loading the route…</p>`;
-    const query = state.day ? `?day=${state.day}` : "";
-    const response = await fetch(`/api/routes/${encodeURIComponent(id)}${query}`);
-    if (!response.ok) { view.innerHTML = `<p class="error">Could not load this route.</p>`; return; }
+    view.innerHTML = `<p class="trip-note">${t("Loading the route…")}</p>`;
+    const query = new URLSearchParams({ lang: LANG, ...(state.day ? { day: state.day } : {}) });
+    const response = await fetch(`/api/routes/${encodeURIComponent(id)}?${query}`);
+    if (!response.ok) { view.innerHTML = `<p class="error">${t("Could not load this route.")}</p>`; return; }
     state.details[id] = await response.json();
   }
   if (state.view !== id) return; // another tab was opened meanwhile
@@ -364,11 +401,11 @@ async function showPane() {
 function renderHike(view, d) {
   const r = routeById(d.id) || d;
   const weather = d.forecast
-    ? `<p class="weather">${esc(d.forecast.summary.replace(/^.*?: /, ""))}</p>`
-    : `<p class="trip-note">${esc(d.forecast_note || "No forecast for this day.")}</p>`;
+    ? `<p class="weather">${esc(weatherText(d.forecast))}</p>`
+    : `<p class="trip-note">${t("No forecast for this day: forecasts cover today to about two weeks ahead.")}</p>`;
   const official = /^https:\/\//.test(d.source_url || "")
-    ? `<a class="secondary" href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route ↗</a>`
-    : `<span class="trip-note">Built on the marked trail network</span>`;
+    ? `<a class="secondary" href="${esc(d.source_url)}" target="_blank" rel="noopener">${t("Official route ↗")}</a>`
+    : `<span class="trip-note">${t("Built on the marked trail network")}</span>`;
   view.innerHTML = `
     <header class="hike-head">
       <span class="num">${routeNumber(d.id) || ""}</span>
@@ -380,25 +417,28 @@ function renderHike(view, d) {
     ${r.why ? `<p class="why">${esc(r.why)}</p>` : ""}
     <div class="alerts">${alertsHtml(d)}<p class="alert daylight" hidden></p></div>
     <div class="actions">
-      <button type="button" class="secondary" data-action="elevation">Elevation profile</button>
+      <button type="button" class="secondary" data-action="elevation">${t("Elevation profile")}</button>
+      <a class="secondary" href="/api/routes/${encodeURIComponent(d.id)}/gpx" download>GPX</a>
+      <button type="button" class="secondary" data-action="share">${t("Share")}</button>
       ${official}
     </div>
     <section class="hike-section">
-      <h3>Getting there</h3>
-      ${state.travel === "car" ? carDirections(d) : `<p class="trip-when">From <b>${esc(state.origin || "Zürich")}</b>
-        on ${formatDay(state.day || nextSaturday())}, leaving after
-        <input class="leave" type="time" required value="${state.trips[d.id]?.time || "08:00"}" aria-label="Leave after"></p>
+      <h3>${t("Getting there")}</h3>
+      ${state.travel === "car" ? carDirections(d) : `<p class="trip-when">${t("From {place} on {day}, leaving after", {
+        place: `<b>${esc(state.origin || "Zürich")}</b>`, day: formatDay(state.day || nextSaturday()) })}
+        <input class="leave" type="time" required value="${state.trips[d.id]?.time || state.leave || "08:00"}" aria-label="${t("Leave after")}"></p>
       <div class="trip"></div>`}
     </section>
     <section class="hike-section">
-      <h3>Weather${state.day ? ` on ${formatDay(state.day)}` : ""}</h3>
+      <h3>${state.day ? t("Weather on {day}", { day: formatDay(state.day) }) : t("Weather")}</h3>
       ${weather}
     </section>
     ${d.highlights.length ? `<details class="hike-section along">
-      <summary><h3>Along the way</h3></summary>
-      <ul class="highlights">${d.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>
+      <summary><h3>${t("Along the way")}</h3></summary>
+      <ul class="highlights">${d.highlights.map((h) => `<li>${esc(highlightText(h))}</li>`).join("")}</ul>
     </details>` : ""}`;
   view.querySelector('[data-action="elevation"]').addEventListener("click", () => showElevation(d));
+  view.querySelector('[data-action="share"]').addEventListener("click", (e) => shareHike(d, e.currentTarget));
   // Where from and which day were asked on the home page: look the connections up right away.
   const leave = view.querySelector(".leave");
   if (!leave) return;
@@ -412,11 +452,45 @@ function renderHike(view, d) {
 // Warnings first: closed or diverted trails on the route, then snow, wind and rain.
 function alertsHtml(d) {
   const closures = (d.closures || []).map((c) => `<details class="alert warn">
-      <summary><b>${c.kind === "closure" ? "Trail closed" : "Diversion"}: ${esc(c.title)}</b> · ${esc(c.reason)}, ${esc(c.duration)}</summary>
+      <summary><b>${t(c.kind === "closure" ? "Trail closed" : "Diversion")}: ${esc(c.title)}</b> · ${esc(c.reason)}, ${esc(c.duration)}</summary>
       <p>${esc(c.details)}</p>
-      ${/^https:\/\//.test(c.url || "") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">More information ↗</a>` : ""}
+      ${/^https:\/\//.test(c.url || "") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${t("More information ↗")}</a>` : ""}
     </details>`).join("");
-  return closures + (d.alerts || []).map((a) => `<p class="alert ${a.level}">${esc(a.text)}</p>`).join("");
+  return closures + (d.alerts || []).map((a) => `<p class="alert ${a.level}">${esc(alertText(a))}</p>`).join("");
+}
+
+// Warnings arrive with their numbers, so they read in the visitor's language.
+const ALERT_TEXTS = {
+  deep_snow: "About {cm} cm of snow on the ground at the highest point ({top} m). Check that the trail is open in winter; you may need boots, poles or snowshoes.",
+  some_snow: "A little snow at the highest point ({top} m, about {cm} cm): the trail may be icy in places.",
+  fresh_snow: "Fresh snow possible above about {m} m.",
+  gusts: "Strong gusts up to {kmh} km/h: take care on ridges and exposed sections.",
+  wet: "Wet day: about {mm} mm of rain or snow expected.",
+};
+function alertText(a) {
+  return ALERT_TEXTS[a.kind] ? t(ALERT_TEXTS[a.kind], { ...a, top: a.top_m }) : a.text;
+}
+
+function weatherText(f) {
+  const cap = (x) => x.charAt(0).toUpperCase() + x.slice(1);
+  return [
+    t("Sunrise {a}, sunset {b}.", { a: f.sunrise.slice(11, 16), b: f.sunset.slice(11, 16) }),
+    cap(f.conditions.map((c) => t(c)).join(", ")) + "; " + [
+      t("{min} to {max} °C", { min: Math.round(f.min_temp_c), max: Math.round(f.max_temp_c) }),
+      t("precipitation chance up to {p}%", { p: f.max_rain_chance_pct }),
+      t("{mm} mm precipitation", { mm: f.total_precipitation_mm.toFixed(1) }),
+      t("gusts up to {g} km/h", { g: Math.round(f.max_gusts_kmh) }),
+    ].join(", ") + ".",
+    cap(t("snow on the ground about {cm} cm", { cm: f.snow_depth_cm })) + ", " +
+      t("freezing level down to {m} m", { m: f.min_freezing_level_m }) + ".",
+    t("Forecast for {m} m.", { m: Math.round(f.elevation_m) }),
+  ].join(" ");
+}
+
+// "Villages and hamlets: Eggrüti, Feldbach": translate the label, keep the names.
+function highlightText(h) {
+  const cut = h.indexOf(": ");
+  return cut < 0 ? h : `${t(h.slice(0, cut))}: ${h.slice(cut + 2)}`;
 }
 
 // Daylight: when would the hiker finish with the train they picked, compared with sunset?
@@ -432,8 +506,8 @@ function updateDaylight(d, data, conn) {
   box.hidden = left > DAYLIGHT_MARGIN_MIN;
   box.className = `alert daylight ${left < 0 ? "warn" : "info"}`;
   box.textContent = left < 0
-    ? `With this train you'd finish around ${hhmm(finish.toISOString())}, after sunset (${sunset}). Take an earlier one, or bring a headlamp.`
-    : `With this train you'd finish around ${hhmm(finish.toISOString())}, only ${left} min before sunset (${sunset}).`;
+    ? t("With this train you'd finish around {t}, after sunset ({s}). Take an earlier one, or bring a headlamp.", { t: hhmm(finish.toISOString()), s: sunset })
+    : t("With this train you'd finish around {t}, only {m} min before sunset ({s}).", { t: hhmm(finish.toISOString()), m: left, s: sunset });
 }
 
 // By car: a directions link to the start, and a warning if the hike ends elsewhere.
@@ -442,9 +516,9 @@ function carDirections(d) {
   const apart = distanceKm(start[2], start[3], end[2], end[3]);
   const url = "https://www.google.com/maps/dir/?api=1&travelmode=driving" +
     `&origin=${encodeURIComponent(state.origin || "")}&destination=${start[2]},${start[3]}`;
-  return `<p class="trip-note">Park near the start${d.start_stop ? ` (by ${esc(d.start_stop.name)})` : ""}.</p>
-    ${apart > 0.5 ? `<p class="trip-note warn">This hike ends ${apart.toFixed(1)} km from where it starts: you'd need a bus or train back to the car.</p>` : ""}
-    <div class="actions"><a href="${url}" target="_blank" rel="noopener">Directions to the start</a></div>`;
+  return `<p class="trip-note">${d.start_stop ? t("Park near the start (by {stop}).", { stop: esc(d.start_stop.name) }) : t("Park near the start.")}</p>
+    ${apart > 0.5 ? `<p class="trip-note warn">${t("This hike ends {km} km from where it starts: you'd need a bus or train back to the car.", { km: apart.toFixed(1) })}</p>` : ""}
+    <div class="actions"><a href="${url}" target="_blank" rel="noopener">${t("Directions to the start")}</a></div>`;
 }
 
 function distanceKm(lat1, lon1, lat2, lon2) {
@@ -474,10 +548,10 @@ function drawRoute(d) {
   // White casing so the line reads on top of the busy national map.
   L.polyline(latlngs, { color: "#fff", weight: 9, opacity: 0.9 }).addTo(routeLayer);
   const line = L.polyline(latlngs, { color: COLORS.hike, weight: 5 })
-    .bindTooltip("Click for the elevation profile", { sticky: true })
+    .bindTooltip(t("Click for the elevation profile"), { sticky: true })
     .on("click", () => showElevation(d))
     .addTo(routeLayer);
-  for (const [latlng, label] of [[latlngs[0], `Start · ${d.start_stop?.name ?? ""}`], [latlngs.at(-1), `End · ${d.end_stop?.name ?? ""}`]]) {
+  for (const [latlng, label] of [[latlngs[0], `${t("Start")} · ${esc(d.start_stop?.name ?? "")}`], [latlngs.at(-1), `${t("End")} · ${esc(d.end_stop?.name ?? "")}`]]) {
     L.circleMarker(latlng, { radius: 7, color: "#fff", weight: 2, fillColor: COLORS.hike, fillOpacity: 1 })
       .bindTooltip(label).addTo(routeLayer);
   }
@@ -528,7 +602,7 @@ function drawChart(profile) {
   for (let k = 0; k <= dMax + 1e-9; k += kmStep) {
     grid += `<text class="chart-label" x="${x(k)}" y="${h - 5}" text-anchor="middle">${+k.toFixed(1)} km</text>`;
   }
-  box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="Elevation profile">
+  box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${t("Elevation profile")}">
     ${grid}<path class="chart-area" d="${area}"/><path class="chart-line" d="${line}"/>
     <g class="hover" visibility="hidden"><line class="chart-cursor" y1="${pad.t}" y2="${h - pad.b}"/>
     <circle r="4" fill="${COLORS.hike}" stroke="#fff" stroke-width="2"/><text class="chart-tip" y="${pad.t - 2}"/></g>
@@ -571,53 +645,66 @@ function niceStep(raw) {
 // ---------- public transport ----------
 
 async function findTrip(d, box, origin, day, time) {
-  box.innerHTML = `<p class="trip-note">Looking up connections…</p>`;
+  box.innerHTML = `<p class="trip-note">${t("Looking up connections…")}</p>`;
   const params = new URLSearchParams({ route_id: d.id, origin, day, depart_after: time });
   const response = await fetch(`/api/trip?${params}`);
   if (state.selected !== d.id) return; // the user opened another card meanwhile
-  if (!response.ok) { box.innerHTML = `<p class="error">No connections found from ${esc(origin)}. Try another starting place on the home page.</p>`; return; }
+  if (!response.ok) { box.innerHTML = `<p class="error">${t("No connections found from {place}. Try another starting place on the home page.", { place: esc(origin) })}</p>`; return; }
   state.trips[d.id] = { data: await response.json(), out: 0, back: 0, dir: "out", time };
   renderTrip(d, box);
 }
 
 // One direction at a time: the way there, or the way back after the hike.
 function renderTrip(d, box) {
-  const t = state.trips[d.id];
-  const { data } = t;
+  const trip = state.trips[d.id];
+  const { data } = trip;
   if (!data.outbound.length) {
-    box.innerHTML = `<p class="trip-note">No connections to ${esc(data.start_stop.name)}. Check the place name.</p>`;
+    box.innerHTML = `<p class="trip-note">${t("No connections to {stop}. Check the place name.", { stop: esc(data.start_stop.name) })}</p>`;
     tripLayer.clearLayers();
     return;
   }
-  const back = t.dir === "back";
+  const back = trip.dir === "back";
   const conns = back ? data.return : data.outbound;
   const which = back ? "back" : "out";
   const home = state.origin || "Zürich";
-  const tab = (dir, label, route) => `<button type="button" class="dir-tab ${t.dir === dir ? "on" : ""}" data-dir="${dir}" aria-pressed="${t.dir === dir}">
+  const tab = (dir, label, route) => `<button type="button" class="dir-tab ${trip.dir === dir ? "on" : ""}" data-dir="${dir}" aria-pressed="${trip.dir === dir}">
       <b>${label}</b><span>${route}</span></button>`;
   const note = back
-    ? `Finish around <b>${hhmm(data.expected_finish)}</b> (${duration(data.hike_min)} with breaks)${walkNote(data.end_stop, "to the stop")}.`
-    : `${walkNote(data.start_stop, "to the start of the hike").replace(/^, then a/, "Then a") || "The hike starts at the stop"}.`;
+    ? t("Finish around {t} ({d} with breaks).", { t: `<b>${hhmm(data.expected_finish)}</b>`, d: duration(data.hike_min) }) +
+      (data.end_stop.walk_min ? " " + t("Then a {d} walk to the stop.", { d: duration(data.end_stop.walk_min) }) : "")
+    : data.start_stop.walk_min ? t("Then a {d} walk to the start of the hike.", { d: duration(data.start_stop.walk_min) })
+    : t("The hike starts at the stop.");
   box.innerHTML = `
-    <div class="dir-tabs" role="group" aria-label="Direction">
-      ${tab("out", "There", `${esc(home)} → ${esc(data.start_stop.name)}`)}
-      ${tab("back", "Back", `${esc(data.end_stop.name)} → ${esc(home)}`)}
+    <div class="dir-tabs" role="group" aria-label="${t("Direction")}">
+      ${tab("out", t("There"), `${esc(home)} → ${esc(data.start_stop.name)}`)}
+      ${tab("back", t("Back"), `${esc(data.end_stop.name)} → ${esc(home)}`)}
     </div>
     <p class="trip-note">${note}</p>
     ${conns.length ? `<ul class="conns">${conns.map((c, i) => `
-      <li><button type="button" class="conn ${t[which] === i ? "active" : ""}" data-i="${i}">
+      <li><button type="button" class="conn ${trip[which] === i ? "active" : ""}" data-i="${i}">
         <span class="conn-head"><b>${hhmm(c.departure)} → ${hhmm(c.arrival)}</b>
-          <span class="conn-meta">${c.duration_min} min · ${changes(c.transfers)}</span></span>
+          <span class="conn-meta">${t("{n} min", { n: c.duration_min })} · ${changes(c.transfers)}</span></span>
         <span class="conn-meta">${c.legs.filter((l) => l.line !== "walk").map((l) => `<span class="badge ${mode(l.line)}">${esc(l.line)}</span>`).join(" ")}</span>
         <span class="conn-legs">${c.legs.map(legHtml).join("")}</span>
-      </button></li>`).join("")}</ul>` : `<p class="trip-note">No connections back found.</p>`}
-    ${keyHtml(conns[t[which]])}`;
+      </button></li>`).join("")}</ul>` : `<p class="trip-note">${t("No connections back found.")}</p>`}
+    ${sbbHtml(conns[trip[which]])}
+    ${keyHtml(conns[trip[which]])}`;
   box.querySelectorAll(".dir-tab").forEach((button) =>
-    button.addEventListener("click", () => { t.dir = button.dataset.dir; renderTrip(d, box); }));
+    button.addEventListener("click", () => { trip.dir = button.dataset.dir; renderTrip(d, box); }));
   box.querySelectorAll(".conn").forEach((button) =>
-    button.addEventListener("click", () => { t[which] = +button.dataset.i; renderTrip(d, box); }));
-  drawTrip(conns[t[which]], back, data);
-  updateDaylight(d, data, data.outbound[t.out]);
+    button.addEventListener("click", () => { trip[which] = +button.dataset.i; renderTrip(d, box); }));
+  drawTrip(conns[trip[which]], back, data);
+  updateDaylight(d, data, data.outbound[trip.out]);
+}
+
+// The picked connection on sbb.ch, to check it and buy the ticket (SBB's deep link format).
+function sbbHtml(c) {
+  if (!c?.from?.id || !c?.to?.id) return "";
+  const q = (v) => encodeURIComponent(JSON.stringify(v));
+  const url = `https://www.sbb.ch/${LANG}?stops=` +
+    q([{ value: c.from.id, type: "ID", label: c.from.name }, { value: c.to.id, type: "ID", label: c.to.name }]) +
+    `&date=${q(c.departure.slice(0, 10))}&time=${q(hhmm(c.departure))}&moment=${q("DEPARTURE")}`;
+  return `<p class="sbb"><a href="${esc(url)}" target="_blank" rel="noopener">${t("Tickets for the {t} on sbb.ch ↗", { t: hhmm(c.departure) })}</a></p>`;
 }
 
 // The map's key, for this connection only: the colours it uses, in the order they appear.
@@ -625,11 +712,7 @@ const KEY_NAMES = { hike: "Hike", train: "Train", bus: "Bus, boat", cable: "Cabl
 function keyHtml(c) {
   if (!c) return "";
   const kinds = ["hike", ...new Set(c.legs.map((l) => mode(l.line)))];
-  return `<p class="map-key">${kinds.map((k) => `<span><i class="swatch ${k}"></i>${KEY_NAMES[k]}</span>`).join("")}</p>`;
-}
-
-function walkNote(stop, where) {
-  return stop.walk_min ? `, then a ${duration(stop.walk_min)} walk ${where}` : "";
+  return `<p class="map-key">${kinds.map((k) => `<span><i class="swatch ${k}"></i>${t(KEY_NAMES[k])}</span>`).join("")}</p>`;
 }
 
 function legHtml(l) {
@@ -640,10 +723,10 @@ function drawTrip(c, back, data) {
   tripLayer.clearLayers();
   drawConnection(c, back);
   // The walk between the stop and the hike, along the trails.
-  const [stop, text] = back ? [data.end_stop, "from the end"] : [data.start_stop, "to the start"];
+  const [stop, text] = back ? [data.end_stop, "{d} walk from the end of the hike"] : [data.start_stop, "{d} walk to the start of the hike"];
   if (stop.path?.length >= 2) {
     tripLayer.addLayer(L.polyline(stop.path, { color: COLORS.hike, weight: 3, opacity: 0.8, dashArray: "2 7" })
-      .bindTooltip(esc(`${duration(stop.walk_min)} walk ${text} of the hike`), { sticky: true }));
+      .bindTooltip(esc(t(text, { d: duration(stop.walk_min) })), { sticky: true }));
   }
   stopMarkers([{ c, back }], data);
   if (c) showMapHint();
@@ -655,8 +738,8 @@ function drawConnection(c, back) {
   for (const leg of c.legs.filter((l) => l.path.length >= 2)) {
     const kind = mode(leg.line);
     const color = COLORS[kind];
-    const ride = kind === "walk" ? "Walk" : leg.line;
-    const tip = esc(`${back ? "Back" : "There"} · ${ride} ${hhmm(leg.departure)} ${leg.from_stop} → ${hhmm(leg.arrival)} ${leg.to_stop}`);
+    const ride = kind === "walk" ? t("Walk") : leg.line;
+    const tip = esc(`${t(back ? "Back" : "There")} · ${ride} ${hhmm(leg.departure)} ${leg.from_stop} → ${hhmm(leg.arrival)} ${leg.to_stop}`);
     tripLayer.addLayer(L.polyline(leg.path, {
       color, weight: kind === "walk" ? 3 : 4, opacity: 0.95, dashArray: kind === "walk" ? "4 6" : null,
     }).bindTooltip(tip, { sticky: true }));
@@ -681,30 +764,30 @@ function stopMarkers(trips, data) {
     if (!stops.has(name)) stops.set(name, { latlng, line, notes: [] });
     stops.get(name).notes.push(text);
   };
-  const platform = (p) => (p ? `, platform ${esc(p)}` : "");
-  const board = (leg) => `<b>${hhmm(leg.departure)}</b> board ${esc(leg.line)}` +
-    (leg.towards ? ` towards ${esc(leg.towards)}` : "") + platform(leg.from_platform);
+  const platform = (p) => (p ? t(", platform {p}", { p: esc(p) }) : "");
+  const board = (leg) => t("{t} board {line}", { t: `<b>${hhmm(leg.departure)}</b>`, line: esc(leg.line) }) +
+    (leg.towards ? t(" towards {dest}", { dest: esc(leg.towards) }) : "") + platform(leg.from_platform);
   for (const { c, back } of trips) {
     if (!c) continue;
-    const way = back ? "Back" : "There";
+    const way = t(back ? "Back" : "There");
     const rides = c.legs.filter((l) => l.line !== "walk" && l.path.length >= 2);
     rides.forEach((leg, i) => {
       const prev = rides[i - 1], next = rides[i + 1];
       if (prev && prev.to_stop === leg.from_stop) {
-        add(leg.from_stop, leg.path[0], leg.line, `${way}: change: arrive ${hhmm(prev.arrival)} (${esc(prev.line)})` +
-          `${platform(prev.to_platform)}, then ${board(leg)}`);
+        add(leg.from_stop, leg.path[0], leg.line, `${way}: ${t("change: arrive {t} ({line})", { t: hhmm(prev.arrival), line: esc(prev.line) })}` +
+          `${platform(prev.to_platform)}${t(", then ")}${board(leg)}`);
       } else {
         const first = i === 0
-          ? (back ? `hike ends around ${hhmm(finish)}${data.end_stop.walk_min ? `, ${duration(data.end_stop.walk_min)} walk here` : ""}, ` : "start, ")
+          ? (back ? `${t("hike ends around {t}", { t: hhmm(finish) })}${data.end_stop.walk_min ? t(", {d} walk here", { d: duration(data.end_stop.walk_min) }) : ""}, ` : `${t("start")}, `)
           : "";
         add(leg.from_stop, leg.path[0], leg.line, `${way}: ${first}${board(leg)}`);
       }
       if (!next || next.from_stop !== leg.to_stop) {
         const then = !next
-          ? (back ? ", you're back" : data.start_stop.walk_min ? `, ${duration(data.start_stop.walk_min)} walk to the start of the hike` : ", start walking")
-          : `, walk to ${esc(next.from_stop)}`;
+          ? (back ? t(", you're back") : ", " + (data.start_stop.walk_min ? t("{d} walk to the start of the hike", { d: duration(data.start_stop.walk_min) }) : t("start walking")))
+          : ", " + t("walk to {stop}", { stop: esc(next.from_stop) });
         add(leg.to_stop, leg.path.at(-1), leg.line,
-          `${way}: <b>${hhmm(leg.arrival)}</b> get off${platform(leg.to_platform)}${then}`);
+          `${way}: <b>${hhmm(leg.arrival)}</b> ${t("get off")}${platform(leg.to_platform)}${then}`);
       }
     });
   }
@@ -735,8 +818,8 @@ function addArrows(path, color) {
     let i = 1;
     while (i < cum.length - 1 && cum[i] < target) i++;
     const a = pts[i - 1], b = pts[i];
-    const t = (target - cum[i - 1]) / (cum[i] - cum[i - 1] || 1);
-    const at = map.unproject(L.point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t), 12);
+    const f = (target - cum[i - 1]) / (cum[i] - cum[i - 1] || 1);
+    const at = map.unproject(L.point(a.x + (b.x - a.x) * f, a.y + (b.y - a.y) * f), 12);
     const angle = (Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI;
     tripLayer.addLayer(L.marker(at, {
       interactive: false, keyboard: false,
@@ -746,6 +829,57 @@ function addArrows(path, color) {
       }),
     }));
   }
+}
+
+// ---------- sharing a hike ----------
+
+// A link that opens this hike, from the same place, on the same day and train time,
+// without asking the model: #hike=<id>&from=…&day=…&by=transit&at=08:00
+async function shareHike(d, button) {
+  const params = new URLSearchParams({
+    hike: d.id, from: state.origin || "", day: state.day || "", by: state.travel,
+    at: $("hike-view").querySelector(".leave")?.value || "08:00",
+  });
+  const url = `${location.origin}/#${params}`;
+  try {
+    if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+      await navigator.share({ title: d.title, text: `${d.title} · hikerli.ch`, url });
+      return;
+    }
+    await navigator.clipboard.writeText(url);
+    button.textContent = t("Link copied ✓");
+  } catch {
+    prompt(t("Copy this link:"), url);
+    return;
+  }
+  setTimeout(() => { button.textContent = t("Share"); }, 2500);
+}
+
+async function openShared(params) {
+  const id = params.get("hike");
+  const day = /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : nextSaturday();
+  const travel = params.get("by") === "car" ? "car" : "transit";
+  const from = (params.get("from") || "Zürich").slice(0, 60);
+  document.body.classList.replace("landing", "explore");
+  setTimeout(() => map.invalidateSize(), 50);
+  resetResults();
+  setStatus(t("Loading the shared hike"), true);
+  const response = await fetch(`/api/routes/${encodeURIComponent(id)}?day=${day}&lang=${LANG}`);
+  if (!response.ok) { showError(t("This shared hike could not be found.")); return; }
+  const d = await response.json();
+  $("from").value = from;
+  $("day").value = day;
+  document.querySelector(`input[name="travel"][value="${travel}"]`).checked = true;
+  Object.assign(state, {
+    routes: [d], picked: true, origin: from, day, travel, details: { [id]: d },
+    leave: /^\d{2}:\d{2}$/.test(params.get("at") || "") ? params.get("at") : "08:00",
+    form: { ...readForm(), question: "", level: "", hours: "any" }, // the sender's filters are unknown
+  });
+  renderSummary();
+  renderCards();
+  setStatus(t("A hike shared with you. Change the search to find others."), false);
+  history.replaceState(null, "", location.pathname); // a reload starts fresh
+  await selectRoute(id);
 }
 
 // ---------- feedback: 👍 / 👎 on an answer, recorded with its trace in Langfuse ----------
@@ -822,6 +956,7 @@ function saveSearch(answer) {
   const entry = {
     id: Date.now().toString(36), at: new Date().toISOString(), form: state.form,
     travel: state.travel, origin: state.origin, day: state.day, routes: state.routes, answer,
+    question: state.question,
   };
   state.current = entry.id;
   storeSearches([entry, ...loadSearches()]);
@@ -834,18 +969,21 @@ function openSearch(entry) {
   resetResults();
   Object.assign(state, {
     travel: entry.travel, origin: entry.origin, day: entry.day, routes: entry.routes,
-    picked: true, form: entry.form, current: entry.id,
+    picked: true, form: entry.form, current: entry.id, question: entry.question || null,
   });
   document.body.classList.remove("editing");
   renderSummary();
   renderCards();
   setStatus(entry.answer, false);
+  $("refine").hidden = !entry.question;
   renderHistory();
   document.body.classList.remove("history-shown"); // small screens: back to the results
 }
 
 const LEVELS = { easy: "Easy", medium: "Medium", hard: "Hard" };
 const HOURS = { short: "under 2 h", half: "2–4 h", long: "4–6 h", any: "" };
+const levelName = (level) => (LEVELS[level] ? t(LEVELS[level]) : "");
+const hoursName = (hours) => (HOURS[hours] ? t(HOURS[hours]) : "");
 function renderHistory() {
   const list = loadSearches();
   $("history").hidden = !list.length;
@@ -853,11 +991,11 @@ function renderHistory() {
   document.body.classList.toggle("has-history", list.length > 0);
   $("history-list").innerHTML = list.map((e) => {
     const f = e.form || {};
-    const title = f.question?.trim() || [LEVELS[f.level], HOURS[f.hours]].filter(Boolean).join(" hike, ");
-    const short = new Date(`${e.day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    const title = f.question?.trim() || [levelName(f.level), hoursName(f.hours)].filter(Boolean).join(" · ");
+    const short = shortDay(e.day);
     return `<li><button type="button" class="history-item ${e.id === state.current ? "on" : ""}" data-id="${esc(e.id)}">
       <span class="history-title">${esc(title)}</span>
-      <span class="history-meta">${f.travel === "car" ? "By car" : "From"} ${esc(e.origin || "")} · ${esc(short)} · ${e.routes.length} hike${e.routes.length === 1 ? "" : "s"}</span>
+      <span class="history-meta">${t(f.travel === "car" ? "By car from {place}" : "From {place}", { place: esc(e.origin || "") })} · ${esc(short)} · ${e.routes.length === 1 ? t("1 hike") : t("{n} hikes", { n: e.routes.length })}</span>
     </button></li>`;
   }).join("");
   $("history-list").querySelectorAll(".history-item").forEach((button) =>
@@ -881,6 +1019,7 @@ renderHistory();
 
 // /#demo replays a recorded agent run (static/demo.json): no API key, no cost.
 if (location.hash === "#demo") playDemo();
+else if (location.hash.startsWith("#hike=")) openShared(new URLSearchParams(location.hash.slice(1)));
 
 async function playDemo() {
   const demo = await (await fetch("/static/demo.json")).json();
@@ -891,7 +1030,7 @@ async function playDemo() {
   document.body.classList.replace("landing", "explore");
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
-  setStatus("Reading your request (recorded demo)", true);
+  setStatus(t("Reading your request (recorded demo)"), true);
   for (const { event, data } of demo.events) {
     await new Promise((r) => setTimeout(r, 400));
     handleEvent(event, data);
@@ -915,13 +1054,16 @@ function mode(line) {
   return "bus";
 }
 function duration(min) { return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`; }
-function changes(n) { return n === 0 ? "direct" : `${n} change${n > 1 ? "s" : ""}`; }
+function changes(n) { return n === 0 ? t("direct") : n === 1 ? t("1 change") : t("{n} changes", { n }); }
 function hhmm(value) {
   if (!value) return "--:--";
   return new Date(value).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Zurich" });
 }
 function formatDay(iso) {
-  return new Date(`${iso}T12:00:00`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long" });
+  return new Date(`${iso}T12:00:00`).toLocaleDateString(LOCALE, { weekday: "long", day: "numeric", month: "long" });
+}
+function shortDay(iso) {
+  return new Date(`${iso}T12:00:00`).toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "short" });
 }
 function nextSaturday() {
   const d = new Date();

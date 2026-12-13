@@ -245,7 +245,7 @@ select, input {
 .seg legend { font-size: 0.75rem; color: var(--muted); margin-bottom: 4px; padding: 0; }
 .seg label { cursor: pointer; }
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
-.seg span { display: inline-block; padding: 6px 11px; border: 1px solid var(--border); border-radius: 999px;
+.seg label > span { display: inline-block; padding: 6px 11px; border: 1px solid var(--border); border-radius: 999px;
   font-size: 0.85rem; background: var(--bg); }
 .seg span small { color: var(--muted); }
 .seg input:checked + span { border-color: var(--hike); background: color-mix(in srgb, var(--hike) 12%, var(--bg)); }
@@ -373,3 +373,15 @@ details.alert p { margin: 6px 0 4px; color: var(--muted); }
 .feedback-more { display: flex; gap: 6px; align-items: flex-end; }
 .feedback-more textarea { flex: 1; font-size: 0.85rem; padding: 6px 8px; }
 .feedback-thanks { margin: 0; }
+
+.sbb { margin: 8px 0 0; font-size: 0.82rem; }
+
+/* ---------- refine ---------- */
+
+.refine { display: flex; gap: 6px; margin: 0 0 12px; }
+.refine input { flex: 1; }
+
+/* ---------- language ---------- */
+
+.brand-row h1 { flex: 1; min-width: 0; }
+.lang { flex: none; width: auto; padding: 3px 6px; font-size: 0.78rem; color: var(--muted); background: var(--panel); }
