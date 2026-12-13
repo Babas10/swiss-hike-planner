@@ -385,3 +385,12 @@ details.alert p { margin: 6px 0 4px; color: var(--muted); }
 
 .brand-row h1 { flex: 1; min-width: 0; }
 .lang { flex: none; width: auto; padding: 3px 6px; font-size: 0.78rem; color: var(--muted); background: var(--panel); }
+
+/* ---------- calmer map ---------- */
+
+/* The grey national map, lightened: names stay readable, roads and buildings recede. */
+.plain-tiles { filter: brightness(1.12) contrast(0.72); }
+.swatch.closure { background: repeating-linear-gradient(90deg, #b3001b 0 5px, transparent 5px 9px); }
+.swatch.diversion { background: repeating-linear-gradient(90deg, #ef7d00 0 5px, transparent 5px 9px); }
+.alert summary .swatch { margin-right: 6px; }
+.leaflet-control-layers { font-size: 0.8rem; }

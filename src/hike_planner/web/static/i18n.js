@@ -122,6 +122,10 @@ const TEXTS = {
     "Along the way": "Unterwegs",
     // warnings
     "Trail closed": "Weg gesperrt",
+    "Plain map": "Einfache Karte",
+    "Detailed map": "Detaillierte Karte",
+    "Follow the signposted diversion.": "Der signalisierten Umleitung folgen.",
+    "On the map": "Auf der Karte",
     "Diversion": "Umleitung",
     "More information ↗": "Mehr Informationen ↗",
     "With this train you'd finish around {t}, after sunset ({s}). Take an earlier one, or bring a headlamp.": "Mit diesem Zug wärst du etwa um {t} fertig, nach Sonnenuntergang ({s}). Nimm einen früheren oder eine Stirnlampe mit.",
@@ -308,6 +312,10 @@ const TEXTS = {
     "Along the way": "En chemin",
     // warnings
     "Trail closed": "Chemin fermé",
+    "Plain map": "Carte simple",
+    "Detailed map": "Carte détaillée",
+    "Follow the signposted diversion.": "Suivez la déviation balisée.",
+    "On the map": "Sur la carte",
     "Diversion": "Déviation",
     "More information ↗": "Plus d'informations ↗",
     "With this train you'd finish around {t}, after sunset ({s}). Take an earlier one, or bring a headlamp.": "Avec ce train, vous finiriez vers {t}, après le coucher du soleil ({s}). Prenez-en un plus tôt, ou emportez une lampe frontale.",
@@ -494,6 +502,10 @@ const TEXTS = {
     "Along the way": "Lungo il percorso",
     // warnings
     "Trail closed": "Sentiero chiuso",
+    "Plain map": "Mappa semplice",
+    "Detailed map": "Mappa dettagliata",
+    "Follow the signposted diversion.": "Segui la deviazione segnalata.",
+    "On the map": "Sulla mappa",
     "Diversion": "Deviazione",
     "More information ↗": "Maggiori informazioni ↗",
     "With this train you'd finish around {t}, after sunset ({s}). Take an earlier one, or bring a headlamp.": "Con questo treno finiresti verso le {t}, dopo il tramonto ({s}). Prendine uno prima o porta una lampada frontale.",

@@ -13,22 +13,33 @@ const WMTS = "https://wmts.geo.admin.ch/1.0.0";
 const map = L.map("map", { zoomControl: true }).setView([46.8, 8.23], 8);
 // swisstopo draws its tiles for high-density screens: detectRetina loads the next zoom
 // level at half size there, so labels have a normal size.
-L.tileLayer(`${WMTS}/ch.swisstopo.pixelkarte-farbe/default/current/3857/{z}/{x}/{y}.jpeg`, {
-  maxZoom: 18, detectRetina: true,
-  attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>',
-}).addTo(map);
-L.tileLayer(`${WMTS}/ch.swisstopo.swisstlm3d-wanderwege/default/current/3857/{z}/{x}/{y}.png`, {
-  maxZoom: 18, detectRetina: true, opacity: 0.7,
-}).addTo(map);
-
-// Closed and diverted trails (cantons via the roads office): red dashes, once zoomed in.
-L.tileLayer.wms("https://wms.geo.admin.ch/", {
-  layers: "ch.astra.wanderland-sperrungen_umleitungen", format: "image/png", transparent: true,
-  minZoom: 13, maxZoom: 18, detectRetina: true, // from 13 only: zoomed out, the markers clutter the map
-}).addTo(map);
+const swisstopo = (layer, ext, options = {}) => L.tileLayer(
+  `${WMTS}/ch.swisstopo.${layer}/default/current/3857/{z}/{x}/{y}.${ext}`,
+  { maxZoom: 18, detectRetina: true, attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>', ...options },
+);
+// Plain: the national map in light grey, so the hike and the trains stand out; the
+// marked trails only once zoomed in. Detailed: the colour map with every trail.
+const BASEMAPS = {
+  plain: L.layerGroup([
+    swisstopo("pixelkarte-grau", "jpeg", { className: "plain-tiles" }),
+    swisstopo("swisstlm3d-wanderwege", "png", { minZoom: 14, opacity: 0.45 }),
+  ]),
+  detailed: L.layerGroup([
+    swisstopo("pixelkarte-farbe", "jpeg"),
+    swisstopo("swisstlm3d-wanderwege", "png", { opacity: 0.7 }),
+  ]),
+};
+let basemap = "plain";
+try { if (localStorage.getItem("hikerli.map") === "detailed") basemap = "detailed"; } catch { /* plain */ }
+BASEMAPS[basemap].addTo(map);
+L.control.layers({ [t("Plain map")]: BASEMAPS.plain, [t("Detailed map")]: BASEMAPS.detailed }, null, { position: "topright" }).addTo(map);
+map.on("baselayerchange", (e) => {
+  try { localStorage.setItem("hikerli.map", e.layer === BASEMAPS.detailed ? "detailed" : "plain"); } catch { /* not remembered */ }
+});
 
 const pinsLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
+const closureLayer = L.layerGroup().addTo(map); // closed trails and diversions near the hike
 const tripLayer = L.layerGroup().addTo(map);
 let cursor = null; // marker that follows the elevation chart
 
@@ -222,6 +233,7 @@ function resetResults() {
   $("error").hidden = true;
   pinsLayer.clearLayers();
   routeLayer.clearLayers();
+  closureLayer.clearLayers();
   tripLayer.clearLayers();
   hideElevation();
   renderTabs();
@@ -452,7 +464,7 @@ function renderHike(view, d) {
 // Warnings first: closed or diverted trails on the route, then snow, wind and rain.
 function alertsHtml(d) {
   const closures = (d.closures || []).map((c) => `<details class="alert warn">
-      <summary><b>${t(c.kind === "closure" ? "Trail closed" : "Diversion")}: ${esc(c.title)}</b> · ${esc(c.reason)}, ${esc(c.duration)}</summary>
+      <summary>${c.paths?.length ? `<i class="swatch ${c.kind}" title="${t("On the map")}"></i>` : ""}<b>${t(c.kind === "closure" ? "Trail closed" : "Diversion")}: ${esc(c.title)}</b> · ${esc(c.reason)}, ${esc(c.duration)}</summary>
       <p>${esc(c.details)}</p>
       ${/^https:\/\//.test(c.url || "") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">${t("More information ↗")}</a>` : ""}
     </details>`).join("");
@@ -555,7 +567,25 @@ function drawRoute(d) {
     L.circleMarker(latlng, { radius: 7, color: "#fff", weight: 2, fillColor: COLORS.hike, fillOpacity: 1 })
       .bindTooltip(label).addTo(routeLayer);
   }
+  drawClosures(d);
   fit(line.getBounds());
+}
+
+// Closed sections (red) and the signposted ways around them (orange), with what and why
+// on hover. Drawn over the hike: a closure is often on the hike itself.
+const CLOSURE_COLORS = { closure: "#b3001b", diversion: "#ef7d00" };
+function drawClosures(d) {
+  closureLayer.clearLayers();
+  for (const c of d.closures || []) {
+    const tip = `<b>${t(c.kind === "closure" ? "Trail closed" : "Diversion")}: ${esc(c.title)}</b><br>` +
+      `${esc(c.reason)} · ${esc(c.duration)}` + (c.kind === "diversion" ? `<br>${t("Follow the signposted diversion.")}` : "");
+    for (const path of c.paths || []) {
+      if (path.length < 2) continue;
+      L.polyline(path, { color: "#fff", weight: 8, opacity: 0.9 }).addTo(closureLayer);
+      L.polyline(path, { color: CLOSURE_COLORS[c.kind], weight: 5, dashArray: "6 6" })
+        .bindTooltip(tip, { sticky: true, className: "stop-tip" }).addTo(closureLayer);
+    }
+  }
 }
 
 // ---------- elevation profile ----------
@@ -874,12 +904,12 @@ async function openShared(params) {
     routes: [d], picked: true, origin: from, day, travel, details: { [id]: d },
     leave: /^\d{2}:\d{2}$/.test(params.get("at") || "") ? params.get("at") : "08:00",
     form: { ...readForm(), question: "", level: "", hours: "any" }, // the sender's filters are unknown
+    tabs: [id], view: id, // straight to the hike's tab, zoomed on it
   });
   renderSummary();
-  renderCards();
   setStatus(t("A hike shared with you. Change the search to find others."), false);
   history.replaceState(null, "", location.pathname); // a reload starts fresh
-  await selectRoute(id);
+  renderCards();
 }
 
 // ---------- feedback: 👍 / 👎 on an answer, recorded with its trace in Langfuse ----------
