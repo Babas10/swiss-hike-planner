@@ -739,10 +739,11 @@ function renderTrip(d, box) {
 // The picked connection on sbb.ch, to check it and buy the ticket (SBB's deep link format).
 function sbbHtml(c) {
   if (!c?.from?.id || !c?.to?.id) return "";
-  const q = (v) => encodeURIComponent(JSON.stringify(v));
-  const url = `https://www.sbb.ch/${LANG}?stops=` +
-    q([{ value: c.from.id, type: "ID", label: c.from.name }, { value: c.to.id, type: "ID", label: c.to.name }]) +
-    `&date=${q(c.departure.slice(0, 10))}&time=${q(hhmm(c.departure))}&moment=${q("DEPARTURE")}`;
+  // sbb.ch's own format, as its timetable writes it: stops=Zürich+HB_I8503000~Bern_I8507000,
+  // date="2026-12-19" (quoted), time=08_07, moment=dep.
+  const stop = (st) => `${encodeURIComponent(st.name).replace(/%20/g, "+")}_I${st.id}`;
+  const url = `https://www.sbb.ch/${LANG}?stops=${stop(c.from)}~${stop(c.to)}` +
+    `&date=${encodeURIComponent(`"${c.departure.slice(0, 10)}"`)}&time=${hhmm(c.departure).replace(":", "_")}&moment=dep`;
   return `<p class="sbb"><a href="${esc(url)}" target="_blank" rel="noopener">${t("Tickets for the {t} on sbb.ch ↗", { t: hhmm(c.departure) })}</a></p>`;
 }
 
