@@ -10,6 +10,7 @@
   --link: #1f5fbf;
   --train: #1f5fbf;
   --bus: #e6a700;         /* PostAuto yellow */
+  --cable: #d0101c;
   --walk: #6b6b6b;
   --selected: #fbe8f2;
   --shadow: 0 10px 40px rgba(0, 0, 0, 0.18);
@@ -150,6 +151,7 @@ select, input {
 .badge { display: inline-block; padding: 1px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 600; color: #fff; }
 .badge.train { background: var(--train); }
 .badge.bus { background: var(--bus); color: #1f2421; }
+.badge.cable { background: var(--cable); }
 .badge.walk { background: var(--walk); }
 
 /* ---------- map extras ---------- */
@@ -162,6 +164,7 @@ select, input {
 .swatch.hike { background: var(--hike); }
 .swatch.train { background: #1f5fbf; }
 .swatch.bus { background: #e6a700; }
+.swatch.cable { background: #d0101c; }
 .swatch.walk { background: repeating-linear-gradient(90deg, #6b6b6b 0 4px, transparent 4px 7px); }
 
 .pin {
@@ -222,6 +225,7 @@ select, input {
   border: 2px solid var(--stop, var(--muted)); animation: stop-beat 1.8s ease-out infinite; }
 .stop-pulse.train { --stop: #1f5fbf; }
 .stop-pulse.bus { --stop: #e6a700; }
+.stop-pulse.cable { --stop: #d0101c; }
 @keyframes stop-beat { 0% { transform: scale(1); opacity: 0.9; } 100% { transform: scale(2.6); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .stop-pulse::after { animation: none; opacity: 0; } }
 .stop-tip { font-size: 0.8rem; line-height: 1.45; width: max-content; max-width: 320px; white-space: normal; }

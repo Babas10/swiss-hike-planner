@@ -5,7 +5,7 @@
 //    (/api/trip): no model, no cost.
 
 const $ = (id) => document.getElementById(id);
-const COLORS = { hike: "#d4007a", train: "#1f5fbf", bus: "#e6a700", walk: "#6b6b6b" };
+const COLORS = { hike: "#d4007a", train: "#1f5fbf", bus: "#e6a700", cable: "#d0101c", walk: "#6b6b6b" };
 
 // ---------- map ----------
 
@@ -633,8 +633,10 @@ async function playDemo() {
 
 function mode(line) {
   if (line === "walk") return "walk";
-  // Trains; everything else (B = bus, BAT = boat, PB/GB = cable car, FUN, T = tram) in yellow.
-  return /^(IC|IR|ICE|EC|RE|R|S|SN|TGV|RJX|PE)\d*$/.test(line) ? "train" : "bus";
+  if (/^(IC|IR|ICE|EC|RE|R|S|SN|TGV|RJX|PE)\d*$/.test(line)) return "train";
+  // Cable cars, gondolas, chairlifts and funiculars in red; buses, boats and trams in yellow.
+  if (/^(PB|GB|LB|SL|FUN|ASC)\d*$/.test(line)) return "cable";
+  return "bus";
 }
 function duration(min) { return `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`; }
 function changes(n) { return n === 0 ? "direct" : `${n} change${n > 1 ? "s" : ""}`; }
