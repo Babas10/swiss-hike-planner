@@ -66,18 +66,48 @@ ROAD_OPACITY = [
 ]
 
 
+# The relief shading comes as thousands of vector shapes, which made panning slow (about
+# 2.7 times the frame time). swisstopo publishes the same shading as ready-made images,
+# which draw far faster: they replace the vector shapes at the same place in the map.
+VECTOR_RELIEF = {"hillshade_grey", "hillshade_yellow"}
+RELIEF_TILES = (
+    "https://wmts.geo.admin.ch/1.0.0/ch.swisstopo.leichte-basiskarte_reliefschattierung"
+    "/default/current/3857/{z}/{x}/{y}.png"
+)
+RELIEF = {"id": "relief", "type": "raster", "source": "relief_images"}
+DETAIL_ZOOM = 13
+
+
 def tune(style: dict) -> dict:
     ids = {layer["id"] for layer in style["layers"]}
-    if missing := (DROP | ROAD_LAYERS) - ids:
+    if missing := (DROP | ROAD_LAYERS | VECTOR_RELIEF) - ids:
         raise ValueError(f"swisstopo renamed layers, update map_style.py: {sorted(missing)}")
     layers = []
     for layer in style["layers"]:
         if layer["id"] in DROP:
             continue
+        if layer["id"] in VECTOR_RELIEF:
+            if RELIEF not in layers:
+                layers.append(RELIEF)
+            continue
+        if layer.get("source", "").startswith("relief_v"):
+            # Rock hatching and scree, from a heavy tile set: only where they can be seen.
+            layer["minzoom"] = max(layer.get("minzoom", 0), DETAIL_ZOOM)
         if layer["id"] in ROAD_LAYERS:
             layer.setdefault("paint", {})["line-opacity"] = ROAD_OPACITY
         layers.append(layer)
-    return {**style, "name": "Hikerli summer", "layers": layers}
+    relief = {
+        "type": "raster",
+        "tiles": [RELIEF_TILES],
+        # Each 256 px image covers 512 px of screen: a quarter of the downloads on sharp
+        # screens, and the soft shading looks the same.
+        "tileSize": 512,
+        "maxzoom": 18,
+        "bounds": [5.9, 45.8, 10.5, 47.9],  # Switzerland and Liechtenstein: no images elsewhere
+        "attribution": "",
+    }
+    sources = {**style["sources"], "relief_images": relief}
+    return {**style, "name": "Hikerli summer", "sources": sources, "layers": layers}
 
 
 def main() -> None:
