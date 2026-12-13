@@ -9,6 +9,14 @@
 </head>
 <body class="landing">
 <main class="layout">
+  <aside id="history" class="history" aria-label="Your searches" hidden>
+    <div class="history-head">
+      <h2>Your searches</h2>
+      <button type="button" id="history-close" class="icon-button history-close" aria-label="Close searches">Close</button>
+    </div>
+    <ol id="history-list" class="history-list"></ol>
+    <p class="history-note">Kept in this browser only. <button type="button" id="history-clear" class="link-button">Clear</button></p>
+  </aside>
   <section class="map-wrap">
     <div id="map"></div>
     <div id="elevation" class="elevation" hidden>
@@ -18,20 +26,15 @@
       </div>
       <div id="elevation-chart"></div>
     </div>
-    <div class="legend" id="legend" hidden>
-      <span><i class="swatch hike"></i>Hike</span>
-      <span><i class="swatch train"></i>Train</span>
-      <span><i class="swatch bus"></i>Bus, boat</span>
-      <span><i class="swatch cable"></i>Cable car</span>
-      <span><i class="swatch walk"></i>Walk</span>
-      <span>There, solid · Back, <i class="swatch dashed"></i></span>
-      <span><i class="swatch pulse"></i>Stops: hover for times</span>
-    </div>
+    <p id="map-hint" class="map-hint" hidden>Tap or hover the round stops for times and platforms.</p>
   </section>
 
   <section class="panel">
     <header class="brand">
-      <h1>Swiss Hike Planner</h1>
+      <div class="brand-row">
+        <h1>Swiss Hike Planner</h1>
+        <button type="button" id="history-open" class="secondary history-open" hidden>Your searches</button>
+      </div>
       <p class="tagline">Describe the hike you want. Official routes, mountain weather and live timetables.</p>
     </header>
 

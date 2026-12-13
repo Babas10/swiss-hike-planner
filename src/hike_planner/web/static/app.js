@@ -35,8 +35,9 @@ const state = {
   day: null,
   selected: null,    // route id
   details: {},       // route id -> /api/routes response
-  trips: {},         // route id -> { data, out, back } selected connection indexes
+  trips: {},         // route id -> { data, out, back, dir, time }: picked connections, direction shown
   travel: "transit", // or "car": then the cards offer directions instead of connections
+  form: null,        // the form as submitted, saved with the answer in the history
 };
 
 // ---------- prompt ----------
@@ -92,10 +93,10 @@ function showQuota(left) {
 $("ask").addEventListener("submit", async (event) => {
   event.preventDefault();
   const question = composeQuestion();
-  document.body.className = "explore";
+  document.body.classList.replace("landing", "explore");
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
-  Object.assign(state, { travel: picked("travel"), origin: $("from").value.trim(), day: $("day").value });
+  Object.assign(state, { travel: picked("travel"), origin: $("from").value.trim(), day: $("day").value, form: readForm() });
   $("submit").disabled = true;
   setStatus("Reading your request", true);
   try {
@@ -103,7 +104,7 @@ $("ask").addEventListener("submit", async (event) => {
   } catch (err) {
     if (err.limitReached) {
       setStatus("", false);
-      document.body.className = "landing"; // nothing to show on the map
+      document.body.classList.replace("explore", "landing"); // nothing to show on the map
       showLimitDialog(err.message);
     } else if (err instanceof TypeError) {
       // fetch and stream reads fail with a TypeError when the connection drops.
@@ -164,6 +165,7 @@ function handleEvent(name, data) {
     renderCards();
   } else if (name === "done") {
     setStatus(data.answer || "", false);
+    if (state.form && state.picked && state.routes.length) saveSearch(data.answer || "");
     showQuota(data.left);
     if (!state.routes.length) setStatus(data.answer || "No routes found. Try rephrasing.", false);
   } else if (name === "error") {
@@ -174,7 +176,7 @@ function handleEvent(name, data) {
 // ---------- cards ----------
 
 function resetResults() {
-  Object.assign(state, { routes: [], picked: false, origin: null, day: null, selected: null, trips: {} });
+  Object.assign(state, { routes: [], picked: false, origin: null, day: null, selected: null, trips: {}, details: {}, current: null });
   $("cards").innerHTML = "";
   $("error").hidden = true;
   pinsLayer.clearLayers();
@@ -360,7 +362,6 @@ function drawRoute(d) {
     L.circleMarker(latlng, { radius: 7, color: "#fff", weight: 2, fillColor: COLORS.hike, fillOpacity: 1 })
       .bindTooltip(label).addTo(routeLayer);
   }
-  $("legend").hidden = false;
   fit(line.getBounds());
 }
 
@@ -456,36 +457,55 @@ async function findTrip(d, box, origin, day, time) {
   const response = await fetch(`/api/trip?${params}`);
   if (state.selected !== d.id) return; // the user opened another card meanwhile
   if (!response.ok) { box.innerHTML = `<p class="error">No connections found from ${esc(origin)}. Try another starting place on the home page.</p>`; return; }
-  state.trips[d.id] = { data: await response.json(), out: 0, back: 0, time };
+  state.trips[d.id] = { data: await response.json(), out: 0, back: 0, dir: "out", time };
   renderTrip(d, box);
 }
 
+// One direction at a time: the way there, or the way back after the hike.
 function renderTrip(d, box) {
   const t = state.trips[d.id];
   const { data } = t;
   if (!data.outbound.length) {
     box.innerHTML = `<p class="trip-note">No connections to ${esc(data.start_stop.name)}. Check the place name.</p>`;
+    tripLayer.clearLayers();
     return;
   }
-  const list = (conns, which) => `<ul class="conns">${conns.map((c, i) => `
-      <li><button type="button" class="conn ${t[which] === i ? "active" : ""}" data-which="${which}" data-i="${i}">
+  const back = t.dir === "back";
+  const conns = back ? data.return : data.outbound;
+  const which = back ? "back" : "out";
+  const home = state.origin || "Zürich";
+  const tab = (dir, label, route) => `<button type="button" class="dir-tab ${t.dir === dir ? "on" : ""}" data-dir="${dir}" aria-pressed="${t.dir === dir}">
+      <b>${label}</b><span>${route}</span></button>`;
+  const note = back
+    ? `Finish around <b>${hhmm(data.expected_finish)}</b> (${duration(data.hike_min)} with breaks)${walkNote(data.end_stop, "to the stop")}.`
+    : `${walkNote(data.start_stop, "to the start of the hike").replace(/^, then a/, "Then a") || "The hike starts at the stop"}.`;
+  box.innerHTML = `
+    <div class="dir-tabs" role="group" aria-label="Direction">
+      ${tab("out", "There", `${esc(home)} → ${esc(data.start_stop.name)}`)}
+      ${tab("back", "Back", `${esc(data.end_stop.name)} → ${esc(home)}`)}
+    </div>
+    <p class="trip-note">${note}</p>
+    ${conns.length ? `<ul class="conns">${conns.map((c, i) => `
+      <li><button type="button" class="conn ${t[which] === i ? "active" : ""}" data-i="${i}">
         <span class="conn-head"><b>${hhmm(c.departure)} → ${hhmm(c.arrival)}</b>
           <span class="conn-meta">${c.duration_min} min · ${changes(c.transfers)}</span></span>
         <span class="conn-meta">${c.legs.filter((l) => l.line !== "walk").map((l) => `<span class="badge ${mode(l.line)}">${esc(l.line)}</span>`).join(" ")}</span>
         <span class="conn-legs">${c.legs.map(legHtml).join("")}</span>
-      </button></li>`).join("")}</ul>`;
-  box.innerHTML = `
-    <p class="trip-note">To <b>${esc(data.start_stop.name)}</b>${walkNote(data.start_stop, "to the start of the hike")}</p>${list(data.outbound, "out")}
-    <p class="trip-note">Back from <b>${esc(data.end_stop.name)}</b>${walkNote(data.end_stop, "from the end of the hike")}, after finishing around
-      <b>${hhmm(data.expected_finish)}</b> (${duration(data.hike_min)} with breaks)</p>
-    ${data.return.length ? list(data.return, "back") : `<p class="trip-note">No connections back found.</p>`}`;
+      </button></li>`).join("")}</ul>` : `<p class="trip-note">No connections back found.</p>`}
+    ${keyHtml(conns[t[which]])}`;
+  box.querySelectorAll(".dir-tab").forEach((button) =>
+    button.addEventListener("click", () => { t.dir = button.dataset.dir; renderTrip(d, box); }));
   box.querySelectorAll(".conn").forEach((button) =>
-    button.addEventListener("click", () => {
-      t[button.dataset.which] = +button.dataset.i;
-      renderTrip(d, box);
-    })
-  );
-  drawTrip(data.outbound[t.out], data.return[t.back], data);
+    button.addEventListener("click", () => { t[which] = +button.dataset.i; renderTrip(d, box); }));
+  drawTrip(conns[t[which]], back, data);
+}
+
+// The map's key, for this connection only: the colours it uses, in the order they appear.
+const KEY_NAMES = { hike: "Hike", train: "Train", bus: "Bus, boat", cable: "Cable car", walk: "Walk" };
+function keyHtml(c) {
+  if (!c) return "";
+  const kinds = ["hike", ...new Set(c.legs.map((l) => mode(l.line)))];
+  return `<p class="map-key">${kinds.map((k) => `<span><i class="swatch ${k}"></i>${KEY_NAMES[k]}</span>`).join("")}</p>`;
 }
 
 function walkNote(stop, where) {
@@ -496,22 +516,21 @@ function legHtml(l) {
   return `<span class="leg"><span>${hhmm(l.departure)}</span><span class="badge ${mode(l.line)}">${esc(l.line)}</span><span>${esc(l.from_stop)} → ${esc(l.to_stop)} ${hhmm(l.arrival)}</span></span>`;
 }
 
-function drawTrip(outbound, back, data) {
+function drawTrip(c, back, data) {
   tripLayer.clearLayers();
-  drawConnection(back, true); // underneath, so the way there stays on top where they share track
-  drawConnection(outbound, false);
-  // The walks between the stops and the hike, along the trails.
-  for (const [stop, text] of [[data.start_stop, "to the start"], [data.end_stop, "from the end"]]) {
-    if (stop.path?.length >= 2) {
-      tripLayer.addLayer(L.polyline(stop.path, { color: COLORS.hike, weight: 3, opacity: 0.8, dashArray: "2 7" })
-        .bindTooltip(esc(`${duration(stop.walk_min)} walk ${text} of the hike`), { sticky: true }));
-    }
+  drawConnection(c, back);
+  // The walk between the stop and the hike, along the trails.
+  const [stop, text] = back ? [data.end_stop, "from the end"] : [data.start_stop, "to the start"];
+  if (stop.path?.length >= 2) {
+    tripLayer.addLayer(L.polyline(stop.path, { color: COLORS.hike, weight: 3, opacity: 0.8, dashArray: "2 7" })
+      .bindTooltip(esc(`${duration(stop.walk_min)} walk ${text} of the hike`), { sticky: true }));
   }
-  stopMarkers([{ c: outbound, back: false }, { c: back, back: true }], data);
+  stopMarkers([{ c, back }], data);
   fit(routeBounds(), 13);
+  if (c) showMapHint();
 }
 
-// The way there is solid, the way back dashed and lighter; arrows show the direction.
+// Arrows show the direction; walks between stops are dotted.
 function drawConnection(c, back) {
   if (!c) return;
   for (const leg of c.legs.filter((l) => l.path.length >= 2)) {
@@ -520,16 +539,22 @@ function drawConnection(c, back) {
     const ride = kind === "walk" ? "Walk" : leg.line;
     const tip = esc(`${back ? "Back" : "There"} · ${ride} ${hhmm(leg.departure)} ${leg.from_stop} → ${hhmm(leg.arrival)} ${leg.to_stop}`);
     tripLayer.addLayer(L.polyline(leg.path, {
-      color, weight: kind === "walk" ? 3 : 4, opacity: back ? 0.65 : 0.95,
-      dashArray: kind === "walk" ? "4 6" : back ? "10 8" : null,
+      color, weight: kind === "walk" ? 3 : 4, opacity: 0.95, dashArray: kind === "walk" ? "4 6" : null,
     }).bindTooltip(tip, { sticky: true }));
-    if (kind !== "walk") addArrows(leg.path, color, back);
+    if (kind !== "walk") addArrows(leg.path, color);
   }
 }
 
+// Shown the first time a trip is drawn, then never again in this browser.
+function showMapHint() {
+  try { if (localStorage.getItem("hintSeen")) return; localStorage.setItem("hintSeen", "1"); } catch { /* show it anyway */ }
+  const hint = $("map-hint");
+  hint.hidden = false;
+  setTimeout(() => { hint.hidden = true; }, 6000);
+}
+
 // One marker per stop where something happens: where to board, change and get off,
-// with the time, the line and its direction, and the platform. A stop used both ways
-// (the home station, say) lists the way there and the way back in one tooltip.
+// with the time, the line and its direction, and the platform.
 function stopMarkers(trips, data) {
   const finish = data.expected_finish;
   const stops = new Map();
@@ -579,7 +604,7 @@ function stopMarkers(trips, data) {
 
 // Arrowheads spread along a leg, about one per 10 km (at least one, at most eight).
 // Angles are taken in map pixels, which keep their direction at every zoom.
-function addArrows(path, color, back) {
+function addArrows(path, color) {
   const pts = path.map((p) => map.project(L.latLng(p), 12));
   const cum = [0];
   for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
@@ -598,11 +623,101 @@ function addArrows(path, color, back) {
       interactive: false, keyboard: false,
       icon: L.divIcon({
         className: "", iconSize: [14, 14],
-        html: `<div class="trip-arrow${back ? " back" : ""}" style="transform: rotate(${angle.toFixed(1)}deg)"><i style="background: ${color}"></i></div>`,
+        html: `<div class="trip-arrow" style="transform: rotate(${angle.toFixed(1)}deg)"><i style="background: ${color}"></i></div>`,
       }),
     }));
   }
 }
+
+// ---------- history ----------
+
+// Past searches live in this browser only (localStorage): no account, nothing more on the
+// server. Opening one shows its hikes again without asking the model, so it costs no question.
+const HISTORY_KEY = "hikerli.searches";
+const HISTORY_MAX = 20;
+const FIELDS = ["from", "reach", "canton", "day", "question"];
+const CHOICES = ["travel", "level", "hours"];
+
+function readForm() {
+  const form = {};
+  for (const id of FIELDS) form[id] = $(id).value;
+  for (const name of CHOICES) form[name] = picked(name);
+  return form;
+}
+
+function fillForm(form) {
+  for (const id of FIELDS) if (form[id] !== undefined) $(id).value = form[id];
+  for (const name of CHOICES) {
+    const input = document.querySelector(`input[name="${name}"][value="${CSS.escape(form[name] || "")}"]`);
+    if (input) input.checked = true;
+  }
+}
+
+function loadSearches() {
+  try { return JSON.parse(localStorage.getItem(HISTORY_KEY)) || []; } catch { return []; }
+}
+
+function storeSearches(list) {
+  try { localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_MAX))); } catch { /* private window: no history */ }
+  renderHistory();
+}
+
+function saveSearch(answer) {
+  const entry = {
+    id: Date.now().toString(36), at: new Date().toISOString(), form: state.form,
+    travel: state.travel, origin: state.origin, day: state.day, routes: state.routes, answer,
+  };
+  state.current = entry.id;
+  storeSearches([entry, ...loadSearches()]);
+}
+
+function openSearch(entry) {
+  fillForm(entry.form);
+  document.body.classList.replace("landing", "explore");
+  setTimeout(() => map.invalidateSize(), 50);
+  resetResults();
+  Object.assign(state, {
+    travel: entry.travel, origin: entry.origin, day: entry.day, routes: entry.routes,
+    picked: true, form: entry.form, current: entry.id,
+  });
+  renderCards();
+  setStatus(entry.answer, false);
+  renderHistory();
+  document.body.classList.remove("history-shown"); // small screens: back to the results
+}
+
+const LEVELS = { easy: "Easy", medium: "Medium", hard: "Hard" };
+const HOURS = { short: "under 2 h", half: "2–4 h", long: "4–6 h", any: "" };
+function renderHistory() {
+  const list = loadSearches();
+  $("history").hidden = !list.length;
+  $("history-open").hidden = !list.length;
+  document.body.classList.toggle("has-history", list.length > 0);
+  $("history-list").innerHTML = list.map((e) => {
+    const f = e.form || {};
+    const title = f.question?.trim() || [LEVELS[f.level], HOURS[f.hours]].filter(Boolean).join(" hike, ");
+    const short = new Date(`${e.day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+    return `<li><button type="button" class="history-item ${e.id === state.current ? "on" : ""}" data-id="${esc(e.id)}">
+      <span class="history-title">${esc(title)}</span>
+      <span class="history-meta">${f.travel === "car" ? "By car" : "From"} ${esc(e.origin || "")} · ${esc(short)} · ${e.routes.length} hike${e.routes.length === 1 ? "" : "s"}</span>
+    </button></li>`;
+  }).join("");
+  $("history-list").querySelectorAll(".history-item").forEach((button) =>
+    button.addEventListener("click", () => {
+      const entry = loadSearches().find((e) => e.id === button.dataset.id);
+      if (entry) openSearch(entry);
+    }));
+}
+
+$("history-clear").addEventListener("click", () => {
+  try { localStorage.removeItem(HISTORY_KEY); } catch { /* nothing stored */ }
+  state.current = null;
+  renderHistory();
+  document.body.classList.remove("history-shown");
+});
+$("history-open").addEventListener("click", () => document.body.classList.add("history-shown"));
+$("history-close").addEventListener("click", () => document.body.classList.remove("history-shown"));
+renderHistory();
 
 // ---------- demo ----------
 
@@ -612,7 +727,7 @@ if (location.hash === "#demo") playDemo();
 async function playDemo() {
   const demo = await (await fetch("/static/demo.json")).json();
   $("question").value = demo.question;
-  document.body.className = "explore";
+  document.body.classList.replace("landing", "explore");
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
   setStatus("Reading your request (recorded demo)", true);
@@ -625,8 +740,9 @@ async function playDemo() {
   await selectRoute(first.id);
   showElevation(state.details[first.id]);
   const body = document.querySelector(`.card[data-id="${CSS.escape(first.id)}"] .card-body`);
-  body.querySelector('input[name="time"]').value = "09:00";
-  await findTrip(state.details[first.id], body.querySelector(".trip"), state.origin || "Zürich HB", state.day || nextSaturday(), "09:00");
+  const leave = body.querySelector(".leave");
+  leave.value = "09:00";
+  leave.dispatchEvent(new Event("change"));
 }
 
 // ---------- helpers ----------
