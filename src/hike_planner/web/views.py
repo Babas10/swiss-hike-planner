@@ -12,7 +12,7 @@ from datetime import date, datetime, time, timedelta
 from hike_planner import geo
 from hike_planner.network import access, rail
 from hike_planner.rag import geoadmin, store
-from hike_planner.tools import trains, weather
+from hike_planner.tools import closures, trains, weather
 from hike_planner.tools.registry import highlights, route_summary
 
 BREAK_MIN_PER_2H = 15  # the same rule the agent is told to use
@@ -54,6 +54,8 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
         "end_stop": stop_for(route["end_lat"], route["end_lon"], to_hike=False),
         "forecast": None,
         "forecast_note": None,
+        "closures": closures.along([(p[2], p[3]) for p in profile]),
+        "alerts": [],
     }
     if day is not None:
         try:
@@ -61,9 +63,49 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
                 route["start_lat"], route["start_lon"], day, elevation_m=route["max_alt_m"]
             )
             detail["forecast"] = asdict(forecast) | {"summary": forecast.summary()}
+            detail["alerts"] = weather_alerts(forecast, route["max_alt_m"])
         except weather.ForecastUnavailable as exc:
             detail["forecast_note"] = str(exc)
     return detail
+
+
+# Thresholds for the warnings on a hike's page. The forecast is for the highest point.
+DEEP_SNOW_CM = 10
+STRONG_GUSTS_KMH = 60
+HEAVY_RAIN_MM = 5
+
+
+def weather_alerts(f: weather.DayForecast, max_alt_m: float) -> list[dict]:
+    """Plain warnings from the day's forecast: snow, fresh snow, wind and heavy rain.
+
+    Each is {"level": "warn" | "info", "text"}. Daylight is checked on the page, which
+    knows when the hiker will finish.
+    """
+    alerts = []
+    top = f"{max_alt_m:.0f} m"
+    if f.snow_depth_cm >= DEEP_SNOW_CM:
+        alerts.append({"level": "warn", "text": (
+            f"About {f.snow_depth_cm} cm of snow on the ground at the highest point ({top}). "
+            "Check that the trail is open in winter; you may need boots, poles or snowshoes."
+        )})
+    elif f.snow_depth_cm > 0:
+        alerts.append({"level": "info", "text": (
+            f"A little snow at the highest point ({top}, about {f.snow_depth_cm} cm): "
+            "the trail may be icy in places."
+        )})
+    elif f.min_freezing_level_m < max_alt_m and f.total_precipitation_mm >= 1:
+        alerts.append({"level": "info", "text": (
+            f"Fresh snow possible above about {f.min_freezing_level_m} m."
+        )})
+    if f.max_gusts_kmh >= STRONG_GUSTS_KMH:
+        alerts.append({"level": "warn", "text": (
+            f"Strong gusts up to {f.max_gusts_kmh:.0f} km/h: take care on ridges and exposed sections."
+        )})
+    if f.total_precipitation_mm >= HEAVY_RAIN_MM and f.max_rain_chance_pct >= 60:
+        alerts.append({"level": "info", "text": (
+            f"Wet day: about {f.total_precipitation_mm:.0f} mm of rain or snow expected."
+        )})
+    return alerts
 
 
 def trip(route_id: str, origin: str, day: date, depart_after: time) -> dict:

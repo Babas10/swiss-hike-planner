@@ -1,0 +1,81 @@
+"""Closed and diverted hiking trails, from the federal roads office's layer on geo.admin.ch
+(ch.astra.wanderland-sperrungen_umleitungen, kept up to date by the cantons).
+
+The layer is queried along a hike's track: a closure within about 50 m of it is reported.
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Sequence
+
+from hike_planner import geo
+from hike_planner.http import cached_json
+
+log = logging.getLogger(__name__)
+
+LAYER = "ch.astra.wanderland-sperrungen_umleitungen"
+IDENTIFY = "https://api3.geo.admin.ch/rest/services/api/MapServer/identify"
+NEAR_M = 50
+M_PER_PX = 5  # identify's tolerance is in pixels: draw the track at 5 m per pixel
+MAX_AGE_S = 3600  # closures change during the day; an hour old is recent enough
+
+
+def along(points_wgs84: Sequence[tuple[float, float]]) -> list[dict]:
+    """Closures and diversions near a track given as (lat, lon) points, without duplicates.
+
+    Each is {"kind": "closure" | "diversion", "title", "reason", "duration", "details", "url"}.
+    Returns [] if the service fails: a missing warning must not break the page.
+    """
+    if len(points_wgs84) < 2:
+        return []
+    line = geo.sample([geo.wgs84_to_lv95(lat, lon) for lat, lon in points_wgs84], 120)
+    try:
+        results = _identify(line)
+    except Exception:
+        log.warning("trail closures unavailable", exc_info=True)
+        return []
+    found: dict[str, dict] = {}
+    for item in results:
+        a = item.get("attributes", {})
+        # One entry per place: the same closure is often recorded for each trail through it.
+        key = (a.get("title_de") or "").strip().lower() or str(item.get("featureId"))
+        found.setdefault(key, closure_json(a))
+    return list(found.values())
+
+
+def closure_json(a: dict) -> dict:
+    return {
+        "kind": "closure" if a.get("sperrungen_type") == "closed_way" else "diversion",
+        "title": a.get("title_en") or a.get("title_de") or "",
+        "reason": a.get("reason_en") or a.get("reason_de") or "",
+        "duration": a.get("duration_en") or a.get("duration_de") or "",
+        "details": a.get("abstract_en") or a.get("abstract_de") or "",
+        "url": a.get("url1_link_en") or a.get("url1_link_de"),
+    }
+
+
+def _identify(line: list[tuple[float, float]]) -> list[dict]:
+    xs = [p[0] for p in line]
+    ys = [p[1] for p in line]
+    pad = 1000
+    extent = (min(xs) - pad, min(ys) - pad, max(xs) + pad, max(ys) + pad)
+    return cached_json(
+        "geoadmin-closures",
+        "GET",
+        IDENTIFY,
+        params={
+            "geometryType": "esriGeometryPolyline",
+            "geometry": json.dumps({"paths": [[[round(x), round(y)] for x, y in line]]}),
+            "layers": f"all:{LAYER}",
+            "tolerance": NEAR_M // M_PER_PX,
+            "mapExtent": ",".join(f"{v:.0f}" for v in extent),
+            "imageDisplay": f"{int((extent[2] - extent[0]) / M_PER_PX)},{int((extent[3] - extent[1]) / M_PER_PX)},96",
+            "returnGeometry": "false",
+            "sr": 2056,
+            "lang": "en",
+        },
+        retries=2,
+        max_age_s=MAX_AGE_S,
+    )["results"]
