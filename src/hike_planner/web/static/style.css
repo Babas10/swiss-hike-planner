@@ -130,10 +130,8 @@ select, input {
 .secondary.primary { background: var(--hike); border-color: var(--hike); color: #fff; font-weight: 600; }
 .weather { margin: 0; line-height: 1.4; }
 
-.trip-form { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.trip-form label { display: flex; flex-direction: column; gap: 2px; font-size: 0.72rem; color: var(--muted); }
-.trip-form .from { grid-column: 1 / -1; }
-.trip-form button { grid-column: 1 / -1; }
+.trip-when { color: var(--muted); margin: 4px 0; }
+.trip-when .leave { width: auto; padding: 2px 4px; }
 .trip-note { color: var(--muted); margin: 8px 0 4px; }
 
 .conns { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }

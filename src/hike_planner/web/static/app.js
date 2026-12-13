@@ -1,7 +1,8 @@
 // Swiss hike planner page.
 // 1. The question goes to the agent (/api/options); route cards appear as soon as it searches.
 // 2. Clicking a card draws the route; clicking the route line shows its elevation profile.
-// 3. "Getting there" looks up trains directly (/api/trip): no model, no cost.
+// 3. Opening a card also looks up the trains from the home page's place and day
+//    (/api/trip): no model, no cost.
 
 const $ = (id) => document.getElementById(id);
 const COLORS = { hike: "#d4007a", train: "#1f5fbf", bus: "#e6a700", walk: "#6b6b6b" };
@@ -299,20 +300,19 @@ function renderCardBody(body, d) {
       ${/^https:\/\//.test(d.source_url || "") ? `<a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route</a>` : `<span class="trip-note">Built on the marked trail network</span>`}
     </div>
     <h3>Getting there</h3>
-    ${state.travel === "car" ? carDirections(d) : `<form class="trip-form">
-      <label class="from">From <input name="origin" required placeholder="e.g. Zürich HB" value="${esc(state.origin || "")}"></label>
-      <label>Date <input name="day" type="date" required value="${state.day || nextSaturday()}"></label>
-      <label>Leave after <input name="time" type="time" required value="08:00"></label>
-      <button type="submit" class="secondary primary">Find connections</button>
-    </form>
+    ${state.travel === "car" ? carDirections(d) : `<p class="trip-when">From <b>${esc(state.origin || "Zürich")}</b>
+      on ${formatDay(state.day || nextSaturday())}, leaving after
+      <input class="leave" type="time" required value="${state.trips[d.id]?.time || "08:00"}" aria-label="Leave after"></p>
     <div class="trip"></div>`}`;
   body.querySelector('[data-action="elevation"]').addEventListener("click", () => showElevation(d));
-  body.querySelector(".trip-form")?.addEventListener("submit", (e) => {
-    e.preventDefault();
-    const f = new FormData(e.target);
-    findTrip(d, body.querySelector(".trip"), f.get("origin"), f.get("day"), f.get("time"));
-  });
-  if (state.trips[d.id]) renderTrip(d, body.querySelector(".trip"));
+  // Where from and which day were asked on the home page: look the connections up right away.
+  const leave = body.querySelector(".leave");
+  if (!leave) return;
+  const box = body.querySelector(".trip");
+  const lookUp = () => findTrip(d, box, state.origin || "Zürich", state.day || nextSaturday(), leave.value || "08:00");
+  leave.addEventListener("change", lookUp);
+  if (state.trips[d.id]) renderTrip(d, box);
+  else lookUp();
 }
 
 // By car: a directions link to the start, and a warning if the hike ends elsewhere.
@@ -452,11 +452,11 @@ function niceStep(raw) {
 
 async function findTrip(d, box, origin, day, time) {
   box.innerHTML = `<p class="trip-note">Looking up connections…</p>`;
-  state.origin = origin;
   const params = new URLSearchParams({ route_id: d.id, origin, day, depart_after: time });
   const response = await fetch(`/api/trip?${params}`);
-  if (!response.ok) { box.innerHTML = `<p class="error">No connections found. Check the place name.</p>`; return; }
-  state.trips[d.id] = { data: await response.json(), out: 0, back: 0 };
+  if (state.selected !== d.id) return; // the user opened another card meanwhile
+  if (!response.ok) { box.innerHTML = `<p class="error">No connections found from ${esc(origin)}. Try another starting place on the home page.</p>`; return; }
+  state.trips[d.id] = { data: await response.json(), out: 0, back: 0, time };
   renderTrip(d, box);
 }
 
