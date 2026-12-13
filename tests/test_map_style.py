@@ -23,9 +23,68 @@ def test_tune_fails_loudly_when_swisstopo_renames_a_layer():
         map_style.tune(style("background"))
 
 
-def test_the_served_style_is_tuned():
-    served = json.loads(map_style.OUT.read_text())
-    assert not {layer["id"] for layer in served["layers"]} & map_style.DROP
+def test_the_served_styles_are_tuned():
+    for edition in ("summer", "winter"):
+        served = json.loads((map_style.OUT / f"{edition}.json").read_text())
+        assert not {layer["id"] for layer in served["layers"]} & map_style.DROP
+
+
+def places():
+    """swisstopo's two place layers, as they come: dots that grow with the zoom."""
+    dots = ["step", ["zoom"], "circle_4", 6, "circle_6", 10, "circle_8", 12, "circle_10"]
+    return [
+        {
+            "id": name,
+            "type": "symbol",
+            "layout": {"icon-image": list(dots), "text-offset": ["literal", [0.3, 0.2]]},
+            "paint": {"text-opacity": 1, "icon-opacity": 0},
+        }
+        for name in ("place_town_village", "place_other")
+    ]
+
+
+def full_style():
+    base = style(
+        "background", *map_style.DROP, *map_style.ROAD_LAYERS, *map_style.VECTOR_RELIEF, "landcover"
+    )
+    base["layers"] += places()
+    return base
+
+
+def test_villages_become_chalets_when_zoomed_in():
+    tuned = {layer["id"]: layer for layer in map_style.tune(full_style())["layers"]}
+    village = tuned["place_town_village"]
+    icons = village["layout"]["icon-image"]
+    assert icons[:7] == [
+        "step",
+        ["zoom"],
+        "circle_4",
+        6,
+        "circle_6",
+        map_style.VILLAGES_ZOOM,
+        icons[6],
+    ]
+    assert "hikerli-chalet" in json.dumps(icons[6]) and "hikerli-town" in json.dumps(icons[6])
+    assert (
+        village["paint"]["icon-opacity"] == village["paint"]["text-opacity"]
+    )  # an icon only with its name
+    assert tuned["place_other"]["layout"]["icon-image"][-2] == map_style.HAMLETS_ZOOM
+
+
+def test_forests_get_firs_right_above_swisstopo_green():
+    ids = [layer["id"] for layer in map_style.tune(full_style())["layers"]]
+    assert ids[ids.index("landcover") + 1] == "forest_firs"
+
+
+def test_winter_adds_snow_over_the_relief_and_snowy_firs():
+    summer = map_style.tune(full_style())
+    winter = map_style.winter(summer)
+    ids = [layer["id"] for layer in winter["layers"]]
+    assert ids[ids.index("relief") + 1] == "snow"
+    assert winter["sources"]["elevation"]["type"] == "raster-dem"
+    firs = next(layer for layer in winter["layers"] if layer["id"] == "forest_firs")
+    assert firs["paint"]["fill-pattern"] == "hikerli-firs-snow"
+    assert "snow" not in [layer["id"] for layer in summer["layers"]]  # summer is untouched
 
 
 def test_tune_draws_the_relief_from_images_once():

@@ -1,7 +1,11 @@
 """Hikerli's base map: swisstopo's light base map (vector tiles), tuned so the hike, the
-trains and the closures are the strongest things on it.
+trains and the closures are the strongest things on it, in a summer and a winter edition.
 
-The tuned style is a static file served with the page. Regenerate it when swisstopo
+Villages are drawn as small chalets and forests as patches of fir trees (the icons are
+in static/map/icons and the page loads them). The winter edition paints the land white
+above a snow line the page sets for the hike's day.
+
+The tuned styles are static files served with the page. Regenerate them when swisstopo
 publishes a new version of their style:
 
     python -m hike_planner.web.map_style
@@ -9,13 +13,14 @@ publishes a new version of their style:
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
 import httpx
 
 SOURCE = "https://vectortiles.geo.admin.ch/styles/ch.swisstopo.lightbasemap.vt/style.json"
-OUT = Path(__file__).parent / "static" / "map" / "summer.json"
+OUT = Path(__file__).parent / "static" / "map"
 
 # Layers left out: buildings and built-up areas, street names and road numbers, footpaths
 # (the hiking trails come from their own layer), points of interest, airports, parking.
@@ -76,9 +81,77 @@ RELIEF_TILES = (
 )
 RELIEF = {"id": "relief", "type": "raster", "source": "relief_images"}
 DETAIL_ZOOM = 13
+SWITZERLAND = [5.9, 45.8, 10.5, 47.9]  # with Liechtenstein: swisstopo's images stop here
+
+# Chalets instead of dots: villages from zoom 10, hamlets and single farms from 11, a few
+# roofs for towns. The names move right to make room, and an icon shows only with its name.
+VILLAGES_ZOOM = 10
+HAMLETS_ZOOM = 11
+NAME_BESIDE_ICON = ["literal", [0.9, 0.15]]
+
+# Forests get a pattern of small firs over swisstopo's green, from zoom 11.
+FIRS = {
+    "id": "forest_firs",
+    "type": "fill",
+    "source": "base_v1.0.0",
+    "source-layer": "landcover",
+    "minzoom": 11,
+    "filter": ["match", ["get", "class"], ["forest", "wood"], True, False],
+    "paint": {
+        "fill-pattern": "hikerli-firs",
+        "fill-opacity": ["interpolate", ["linear"], ["zoom"], 11, 0, 12, 0.45, 15, 0.65],
+    },
+}
+
+# Winter: free elevation tiles (Mapzen terrain on AWS) colour the land white above the snow
+# line. The page moves the line for the hike's day; 1000 m is a December default.
+ELEVATION = {
+    "type": "raster-dem",
+    "tiles": ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
+    "encoding": "terrarium",
+    "tileSize": 512,  # as for the relief: a quarter of the downloads, smooth enough for snow
+    "maxzoom": 10,  # heights every ~75 m are enough to place the snow, and load 4x less
+    "bounds": SWITZERLAND,
+    "attribution": "Elevation: Mapzen, AWS Terrain Tiles",
+}
+SNOW_LINE_M = 1000
+
+
+def snow_colors(line_m: int) -> list:
+    """White above `line_m`, fading in over 150 m; the page uses the same expression."""
+    return [
+        "interpolate", ["linear"], ["elevation"],
+        line_m - 150, "rgba(255, 255, 255, 0)",
+        line_m, "rgba(255, 255, 255, 0.8)",
+    ]  # fmt: skip
+
+
+SNOW = {
+    "id": "snow",
+    "type": "color-relief",
+    "source": "elevation",
+    "paint": {"color-relief-color": snow_colors(SNOW_LINE_M)},
+}
+WINTER_COLORS = {  # layer id -> paint property -> colour
+    "background": {"background-color": "rgb(246, 248, 250)"},
+    "water": {"fill-color": "rgb(188, 213, 231)"},
+    "landcover": {
+        "fill-color": [
+            "match",
+            ["get", "class"],
+            ["forest", "wood"],
+            "rgb(168, 190, 176)",
+            ["ice", "glacier"],
+            "rgb(214, 236, 248)",
+            "rgb(226, 232, 230)",
+        ],
+    },
+}
 
 
 def tune(style: dict) -> dict:
+    """The summer edition."""
+    style = copy.deepcopy(style)
     ids = {layer["id"] for layer in style["layers"]}
     if missing := (DROP | ROAD_LAYERS | VECTOR_RELIEF) - ids:
         raise ValueError(f"swisstopo renamed layers, update map_style.py: {sorted(missing)}")
@@ -95,7 +168,24 @@ def tune(style: dict) -> dict:
             layer["minzoom"] = max(layer.get("minzoom", 0), DETAIL_ZOOM)
         if layer["id"] in ROAD_LAYERS:
             layer.setdefault("paint", {})["line-opacity"] = ROAD_OPACITY
+        if layer["id"] == "place_town_village":
+            _chalets(
+                layer,
+                VILLAGES_ZOOM,
+                ["match", ["get", "class"], "town", "hikerli-town", "hikerli-chalet"],
+            )
+        if layer["id"] == "place_other":
+            hamlet = [
+                "match",
+                ["get", "class"],
+                ["hamlet", "isolated_dwelling"],
+                "hikerli-chalet",
+                "",
+            ]
+            _chalets(layer, HAMLETS_ZOOM, hamlet)
         layers.append(layer)
+        if layer["id"] == "landcover":
+            layers.append(FIRS)
     relief = {
         "type": "raster",
         "tiles": [RELIEF_TILES],
@@ -103,18 +193,58 @@ def tune(style: dict) -> dict:
         # screens, and the soft shading looks the same.
         "tileSize": 512,
         "maxzoom": 18,
-        "bounds": [5.9, 45.8, 10.5, 47.9],  # Switzerland and Liechtenstein: no images elsewhere
+        "bounds": SWITZERLAND,
         "attribution": "",
     }
     sources = {**style["sources"], "relief_images": relief}
     return {**style, "name": "Hikerli summer", "sources": sources, "layers": layers}
 
 
+def _chalets(layer: dict, zoom: int, icon: list) -> None:
+    """From `zoom` on, draw `icon` instead of swisstopo's dot, with the name beside it."""
+    layout, paint = layer["layout"], layer["paint"]
+    dots = layout["icon-image"]  # ["step", ["zoom"], default, stop, value, ...]
+    kept = [x for stop, value in zip(dots[3::2], dots[4::2]) if stop < zoom for x in (stop, value)]
+    layout["icon-image"] = [*dots[:3], *kept, zoom, icon]
+    offset = layout.get("text-offset", ["literal", [0, 0]])
+    beside = NAME_BESIDE_ICON
+    if layer["id"] == "place_other":  # its other places (areas, localities) have no icon
+        beside = [
+            "match",
+            ["get", "class"],
+            ["hamlet", "isolated_dwelling"],
+            NAME_BESIDE_ICON,
+            offset,
+        ]
+    layout["text-offset"] = ["step", ["zoom"], offset, zoom, beside]
+    paint["icon-opacity"] = paint["text-opacity"]
+
+
+def winter(summer: dict) -> dict:
+    """The winter edition: a frosty palette, snowy firs and the snow layer over the relief."""
+    style = copy.deepcopy(summer)
+    layers = []
+    for layer in style["layers"]:
+        for prop, color in WINTER_COLORS.get(layer["id"], {}).items():
+            layer.setdefault("paint", {})[prop] = color
+        if layer["id"] == FIRS["id"]:
+            layer["paint"]["fill-pattern"] = "hikerli-firs-snow"
+        layers.append(layer)
+        if layer["id"] == RELIEF["id"]:
+            layers.append(SNOW)
+    sources = {**style["sources"], "elevation": ELEVATION}
+    return {**style, "name": "Hikerli winter", "sources": sources, "layers": layers}
+
+
 def main() -> None:
     style = httpx.get(SOURCE, timeout=30, follow_redirects=True).raise_for_status().json()
-    OUT.parent.mkdir(parents=True, exist_ok=True)
-    OUT.write_text(json.dumps(tune(style), ensure_ascii=False, separators=(",", ":")))
-    print(f"wrote {OUT} ({len(style['layers'])} layers in, {len(tune(style)['layers'])} out)")
+    summer = tune(style)
+    OUT.mkdir(parents=True, exist_ok=True)
+    for name, edition in (("summer", summer), ("winter", winter(summer))):
+        (OUT / f"{name}.json").write_text(
+            json.dumps(edition, ensure_ascii=False, separators=(",", ":"))
+        )
+        print(f"wrote {name}.json ({len(style['layers'])} layers in, {len(edition['layers'])} out)")
 
 
 if __name__ == "__main__":
