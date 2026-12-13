@@ -22,8 +22,12 @@ M_PER_PX = 5  # identify's tolerance is in pixels: draw the track at 5 m per pix
 MAX_AGE_S = 3600  # closures change during the day; an hour old is recent enough
 
 
-def along(points_wgs84: Sequence[tuple[float, float]]) -> list[dict]:
-    """Closures and diversions near a track given as (lat, lon) points, without duplicates.
+LANGS = ("en", "de", "fr", "it")
+
+
+def along(points_wgs84: Sequence[tuple[float, float]], lang: str = "en") -> list[dict]:
+    """Closures and diversions near a track given as (lat, lon) points, without duplicates,
+    with their texts in `lang` (en, de, fr or it).
 
     Each is {"kind": "closure" | "diversion", "title", "reason", "duration", "details", "url"}.
     Returns [] if the service fails: a missing warning must not break the page.
@@ -41,18 +45,24 @@ def along(points_wgs84: Sequence[tuple[float, float]]) -> list[dict]:
         a = item.get("attributes", {})
         # One entry per place: the same closure is often recorded for each trail through it.
         key = (a.get("title_de") or "").strip().lower() or str(item.get("featureId"))
-        found.setdefault(key, closure_json(a))
+        found.setdefault(key, closure_json(a, lang))
     return list(found.values())
 
 
-def closure_json(a: dict) -> dict:
+def closure_json(a: dict, lang: str = "en") -> dict:
+    lang = lang if lang in LANGS else "en"
+
+    def text(field: str) -> str | None:
+        # The cantons fill German first; English is the fallback for the other languages.
+        return a.get(f"{field}_{lang}") or a.get(f"{field}_en") or a.get(f"{field}_de")
+
     return {
         "kind": "closure" if a.get("sperrungen_type") == "closed_way" else "diversion",
-        "title": a.get("title_en") or a.get("title_de") or "",
-        "reason": a.get("reason_en") or a.get("reason_de") or "",
-        "duration": a.get("duration_en") or a.get("duration_de") or "",
-        "details": a.get("abstract_en") or a.get("abstract_de") or "",
-        "url": a.get("url1_link_en") or a.get("url1_link_de"),
+        "title": text("title") or "",
+        "reason": text("reason") or "",
+        "duration": text("duration") or "",
+        "details": text("abstract") or "",
+        "url": text("url1_link"),
     }
 
 

@@ -53,6 +53,9 @@ class Connection:
     duration_min: int
     transfers: int
     legs: list[Leg]
+    # First and last stop as (id, name): the ids let a link open the same search on sbb.ch.
+    origin: tuple[str | None, str] | None = None
+    destination: tuple[str | None, str] | None = None
 
     def summary(self) -> str:
         head = (
@@ -113,7 +116,14 @@ def parse_connection(raw: dict) -> Connection:
         duration_min=_duration_min(raw["duration"]),
         transfers=raw.get("transfers", 0),
         legs=[_parse_leg(section) for section in raw["sections"]],
+        origin=_station(raw["from"]),
+        destination=_station(raw["to"]),
     )
+
+
+def _station(checkpoint: dict) -> tuple[str | None, str] | None:
+    station = checkpoint.get("station") or {}
+    return (station.get("id"), station["name"]) if station.get("name") else None
 
 
 def _parse_leg(section: dict) -> Leg:

@@ -59,3 +59,25 @@ def test_closure_attributes_become_plain_fields():
 
 def test_no_track_no_lookup():
     assert closures.along([(47.0, 8.0)]) == []
+
+
+def test_gpx_has_one_point_per_profile_point_and_escapes_the_name():
+    from hike_planner.web.views import gpx_filename, to_gpx
+
+    gpx = to_gpx("Rhein & Thur", [[0, 400, 47.1, 8.5], [1.2, 450, 47.11, 8.51]])
+    assert gpx.count("<trkpt") == 2
+    assert '<trkpt lat="47.11" lon="8.51"><ele>450</ele></trkpt>' in gpx
+    assert "Rhein &amp; Thur" in gpx
+    assert gpx_filename("Zürichsee-Rundweg (Rapperswil SG - Stäfa)") == "zurichsee-rundweg-rapperswil-sg-stafa.gpx"
+
+
+def test_closures_use_the_visitors_language_with_fallbacks():
+    a = {"sperrungen_type": "detour", "title_de": "Brücke", "title_fr": "Pont", "reason_de": "Bau"}
+    assert closures.closure_json(a, "fr")["title"] == "Pont"
+    assert closures.closure_json(a, "it")["title"] == "Brücke"  # no Italian, no English: German
+    assert closures.closure_json(a, "xx")["reason"] == "Bau"
+
+
+def test_alerts_carry_their_numbers_for_the_page():
+    [alert] = weather_alerts(forecast(snow_depth_cm=35), 1500.4)
+    assert (alert["kind"], alert["cm"], alert["top_m"]) == ("deep_snow", 35, 1500)

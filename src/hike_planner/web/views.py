@@ -6,8 +6,11 @@ the same open-data sources directly. That is instant and costs no tokens.
 
 from __future__ import annotations
 
+import re
+import unicodedata
 from dataclasses import asdict
 from datetime import date, datetime, time, timedelta
+from xml.sax.saxutils import escape
 
 from hike_planner import geo
 from hike_planner.network import access, rail
@@ -30,7 +33,7 @@ def _route(route_id: str) -> dict:
     return route
 
 
-def route_detail(route_id: str, day: date | None = None) -> dict:
+def route_detail(route_id: str, day: date | None = None, lang: str = "en") -> dict:
     """Card data plus the track with its elevation profile, and the weather if a day is given.
 
     `profile` is a list of [distance km, altitude m, lat, lon]: the page draws the line
@@ -38,15 +41,7 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
     marker along the route.
     """
     route = _route(route_id)
-    if route_id.startswith(store.CUSTOM_PREFIX) or route.get("generated"):
-        with store.connect() as conn:
-            profile = store.get_stored_profile(conn, route_id)
-    else:
-        points = geoadmin.profile_points(geoadmin.track(route_id))
-        profile = [
-            [round(d / 1000, 3), round(alt), *(round(c, 6) for c in geo.lv95_to_wgs84(e, n))]
-            for d, alt, e, n in points
-        ]
+    profile = _profile(route_id, route)
     detail = route_summary(route) | {
         "highlights": highlights(route["card"]),
         "profile": profile,
@@ -54,7 +49,7 @@ def route_detail(route_id: str, day: date | None = None) -> dict:
         "end_stop": stop_for(route["end_lat"], route["end_lon"], to_hike=False),
         "forecast": None,
         "forecast_note": None,
-        "closures": closures.along([(p[2], p[3]) for p in profile]),
+        "closures": closures.along([(p[2], p[3]) for p in profile], lang),
         "alerts": [],
     }
     if day is not None:
@@ -78,34 +73,72 @@ HEAVY_RAIN_MM = 5
 def weather_alerts(f: weather.DayForecast, max_alt_m: float) -> list[dict]:
     """Plain warnings from the day's forecast: snow, fresh snow, wind and heavy rain.
 
-    Each is {"level": "warn" | "info", "text"}. Daylight is checked on the page, which
+    Each is {"level": "warn" | "info", "kind", "text"} plus the numbers in the text, so the
+    page can word it in the visitor's language. Daylight is checked on the page, which
     knows when the hiker will finish.
     """
     alerts = []
     top = f"{max_alt_m:.0f} m"
     if f.snow_depth_cm >= DEEP_SNOW_CM:
-        alerts.append({"level": "warn", "text": (
+        alerts.append({"level": "warn", "kind": "deep_snow", "cm": f.snow_depth_cm, "top_m": round(max_alt_m), "text": (
             f"About {f.snow_depth_cm} cm of snow on the ground at the highest point ({top}). "
             "Check that the trail is open in winter; you may need boots, poles or snowshoes."
         )})
     elif f.snow_depth_cm > 0:
-        alerts.append({"level": "info", "text": (
+        alerts.append({"level": "info", "kind": "some_snow", "cm": f.snow_depth_cm, "top_m": round(max_alt_m), "text": (
             f"A little snow at the highest point ({top}, about {f.snow_depth_cm} cm): "
             "the trail may be icy in places."
         )})
     elif f.min_freezing_level_m < max_alt_m and f.total_precipitation_mm >= 1:
-        alerts.append({"level": "info", "text": (
+        alerts.append({"level": "info", "kind": "fresh_snow", "m": f.min_freezing_level_m, "text": (
             f"Fresh snow possible above about {f.min_freezing_level_m} m."
         )})
     if f.max_gusts_kmh >= STRONG_GUSTS_KMH:
-        alerts.append({"level": "warn", "text": (
+        alerts.append({"level": "warn", "kind": "gusts", "kmh": round(f.max_gusts_kmh), "text": (
             f"Strong gusts up to {f.max_gusts_kmh:.0f} km/h: take care on ridges and exposed sections."
         )})
     if f.total_precipitation_mm >= HEAVY_RAIN_MM and f.max_rain_chance_pct >= 60:
-        alerts.append({"level": "info", "text": (
+        alerts.append({"level": "info", "kind": "wet", "mm": round(f.total_precipitation_mm), "text": (
             f"Wet day: about {f.total_precipitation_mm:.0f} mm of rain or snow expected."
         )})
     return alerts
+
+
+def _profile(route_id: str, route: dict) -> list[list[float]]:
+    """[distance km, altitude m, lat, lon] along the route."""
+    if route_id.startswith(store.CUSTOM_PREFIX) or route.get("generated"):
+        with store.connect() as conn:
+            return store.get_stored_profile(conn, route_id)
+    points = geoadmin.profile_points(geoadmin.track(route_id))
+    return [
+        [round(d / 1000, 3), round(alt), *(round(c, 6) for c in geo.lv95_to_wgs84(e, n))]
+        for d, alt, e, n in points
+    ]
+
+
+def route_gpx(route_id: str) -> tuple[str, str]:
+    """The route as a GPX track, for a phone or watch app: (file name, GPX text)."""
+    route = _route(route_id)
+    return gpx_filename(route["title"]), to_gpx(route["title"], _profile(route_id, route))
+
+
+def gpx_filename(title: str) -> str:
+    ascii_title = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode()
+    slug = re.sub(r"[^A-Za-z0-9]+", "-", ascii_title).strip("-").lower()[:60]
+    return f"{slug or 'hike'}.gpx"
+
+
+def to_gpx(title: str, profile: list[list[float]]) -> str:
+    name = escape(title)
+    points = "\n".join(
+        f'      <trkpt lat="{lat}" lon="{lon}"><ele>{alt}</ele></trkpt>' for _, alt, lat, lon in profile
+    )
+    return (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<gpx version="1.1" creator="hikerli.ch" xmlns="http://www.topografix.com/GPX/1/1">\n'
+        f"  <metadata><name>{name}</name></metadata>\n"
+        f"  <trk>\n    <name>{name}</name>\n    <trkseg>\n{points}\n    </trkseg>\n  </trk>\n</gpx>\n"
+    )
 
 
 def trip(route_id: str, origin: str, day: date, depart_after: time) -> dict:
@@ -144,6 +177,8 @@ def connection_json(c: trains.Connection) -> dict:
         "arrival": c.arrival.isoformat(),
         "duration_min": c.duration_min,
         "transfers": c.transfers,
+        "from": {"id": c.origin[0], "name": c.origin[1]} if c.origin else None,
+        "to": {"id": c.destination[0], "name": c.destination[1]} if c.destination else None,
         "legs": [
             {
                 "line": leg.line,

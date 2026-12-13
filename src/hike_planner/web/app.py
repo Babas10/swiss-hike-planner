@@ -9,6 +9,7 @@ POST /api/options        streams server-sent events while the agent works:
     done     {"answer", "left"}
     error    {"message"}
 GET  /api/routes/{id}    track, elevation profile, weather (no model involved)
+GET  /api/routes/{id}/gpx  the track as a GPX file
 GET  /api/trip           connections there and back (no model involved)
 GET  /healthz            liveness for the cluster
 GET  /api/quota          questions this visitor has left today (see limits.py)
@@ -27,11 +28,11 @@ import secrets
 import threading
 from datetime import date, time
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -58,7 +59,8 @@ HEARTBEAT_S = 15.0
 
 
 class OptionsRequest(BaseModel):
-    question: str = Field(min_length=3, max_length=1000)
+    # The form adds its filters, and a follow-up repeats the request: room for both.
+    question: str = Field(min_length=3, max_length=2000)
 
 
 class FeedbackRequest(BaseModel):
@@ -211,11 +213,25 @@ async def feedback(request: FeedbackRequest, http: Request) -> None:
 
 
 @app.get("/api/routes/{route_id}")
-async def route(route_id: str, day: date | None = None) -> dict:
+async def route(
+    route_id: str, day: date | None = None, lang: Literal["en", "de", "fr", "it"] = "en"
+) -> dict:
     try:
-        return await run_in_threadpool(views.route_detail, route_id, day)
+        return await run_in_threadpool(views.route_detail, route_id, day, lang)
     except views.NotFound as exc:
         raise HTTPException(404, str(exc)) from exc
+
+
+@app.get("/api/routes/{route_id}/gpx")
+async def route_gpx(route_id: str) -> Response:
+    try:
+        name, gpx = await run_in_threadpool(views.route_gpx, route_id)
+    except views.NotFound as exc:
+        raise HTTPException(404, str(exc)) from exc
+    return Response(
+        gpx, media_type="application/gpx+xml",
+        headers={"Content-Disposition": f'attachment; filename="{name}"'},
+    )
 
 
 @app.get("/api/trip")
