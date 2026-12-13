@@ -207,7 +207,10 @@ async def feedback(request: FeedbackRequest, http: Request) -> None:
     if trace_id is None:
         raise HTTPException(403, "This answer can no longer be rated.")
     await run_in_threadpool(
-        tracing.score, trace_id, "user-feedback", 1 if request.helpful else 0,
+        tracing.score,
+        trace_id,
+        "user-feedback",
+        1 if request.helpful else 0,
         request.comment.strip() or None,
     )
 
@@ -229,7 +232,8 @@ async def route_gpx(route_id: str) -> Response:
     except views.NotFound as exc:
         raise HTTPException(404, str(exc)) from exc
     return Response(
-        gpx, media_type="application/gpx+xml",
+        gpx,
+        media_type="application/gpx+xml",
         headers={"Content-Disposition": f'attachment; filename="{name}"'},
     )
 

@@ -6,12 +6,20 @@ from hike_planner.web.views import weather_alerts
 
 
 def forecast(**overrides) -> DayForecast:
-    values = dict(
-        day=date(2026, 12, 19), elevation_m=1500, sunrise=datetime(2026, 12, 19, 8, 7),
-        sunset=datetime(2026, 12, 19, 16, 36), min_temp_c=-2, max_temp_c=4,
-        max_rain_chance_pct=10, total_precipitation_mm=0, max_gusts_kmh=20,
-        snow_depth_cm=0, min_freezing_level_m=2500, conditions=["sunny"],
-    )
+    values = {
+        "day": date(2026, 12, 19),
+        "elevation_m": 1500,
+        "sunrise": datetime(2026, 12, 19, 8, 7),
+        "sunset": datetime(2026, 12, 19, 16, 36),
+        "min_temp_c": -2,
+        "max_temp_c": 4,
+        "max_rain_chance_pct": 10,
+        "total_precipitation_mm": 0,
+        "max_gusts_kmh": 20,
+        "snow_depth_cm": 0,
+        "min_freezing_level_m": 2500,
+        "conditions": ["sunny"],
+    }
     return DayForecast(**(values | overrides))
 
 
@@ -44,14 +52,22 @@ def test_wind_and_rain_add_up():
 
 
 def test_closure_attributes_become_plain_fields():
-    c = closures.closure_json({
-        "sperrungen_type": "closed_way", "title_en": "Brücke Mühlau",
-        "reason_en": "Structure removed or closed", "duration_en": "until further notice",
-        "abstract_en": "Walk to Lütisburg and take the bus.", "url1_link_en": None,
-    })
+    c = closures.closure_json(
+        {
+            "sperrungen_type": "closed_way",
+            "title_en": "Brücke Mühlau",
+            "reason_en": "Structure removed or closed",
+            "duration_en": "until further notice",
+            "abstract_en": "Walk to Lütisburg and take the bus.",
+            "url1_link_en": None,
+        }
+    )
     assert c == {
-        "kind": "closure", "title": "Brücke Mühlau", "reason": "Structure removed or closed",
-        "duration": "until further notice", "details": "Walk to Lütisburg and take the bus.",
+        "kind": "closure",
+        "title": "Brücke Mühlau",
+        "reason": "Structure removed or closed",
+        "duration": "until further notice",
+        "details": "Walk to Lütisburg and take the bus.",
         "url": None,
     }
     assert closures.closure_json({"sperrungen_type": "detour"})["kind"] == "diversion"
@@ -68,7 +84,10 @@ def test_gpx_has_one_point_per_profile_point_and_escapes_the_name():
     assert gpx.count("<trkpt") == 2
     assert '<trkpt lat="47.11" lon="8.51"><ele>450</ele></trkpt>' in gpx
     assert "Rhein &amp; Thur" in gpx
-    assert gpx_filename("Zürichsee-Rundweg (Rapperswil SG - Stäfa)") == "zurichsee-rundweg-rapperswil-sg-stafa.gpx"
+    assert (
+        gpx_filename("Zürichsee-Rundweg (Rapperswil SG - Stäfa)")
+        == "zurichsee-rundweg-rapperswil-sg-stafa.gpx"
+    )
 
 
 def test_closures_use_the_visitors_language_with_fallbacks():

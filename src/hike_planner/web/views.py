@@ -80,27 +80,62 @@ def weather_alerts(f: weather.DayForecast, max_alt_m: float) -> list[dict]:
     alerts = []
     top = f"{max_alt_m:.0f} m"
     if f.snow_depth_cm >= DEEP_SNOW_CM:
-        alerts.append({"level": "warn", "kind": "deep_snow", "cm": f.snow_depth_cm, "top_m": round(max_alt_m), "text": (
-            f"About {f.snow_depth_cm} cm of snow on the ground at the highest point ({top}). "
-            "Check that the trail is open in winter; you may need boots, poles or snowshoes."
-        )})
+        alerts.append(
+            {
+                "level": "warn",
+                "kind": "deep_snow",
+                "cm": f.snow_depth_cm,
+                "top_m": round(max_alt_m),
+                "text": (
+                    f"About {f.snow_depth_cm} cm of snow on the ground at the highest point ({top}). "
+                    "Check that the trail is open in winter; you may need boots, poles or snowshoes."
+                ),
+            }
+        )
     elif f.snow_depth_cm > 0:
-        alerts.append({"level": "info", "kind": "some_snow", "cm": f.snow_depth_cm, "top_m": round(max_alt_m), "text": (
-            f"A little snow at the highest point ({top}, about {f.snow_depth_cm} cm): "
-            "the trail may be icy in places."
-        )})
+        alerts.append(
+            {
+                "level": "info",
+                "kind": "some_snow",
+                "cm": f.snow_depth_cm,
+                "top_m": round(max_alt_m),
+                "text": (
+                    f"A little snow at the highest point ({top}, about {f.snow_depth_cm} cm): "
+                    "the trail may be icy in places."
+                ),
+            }
+        )
     elif f.min_freezing_level_m < max_alt_m and f.total_precipitation_mm >= 1:
-        alerts.append({"level": "info", "kind": "fresh_snow", "m": f.min_freezing_level_m, "text": (
-            f"Fresh snow possible above about {f.min_freezing_level_m} m."
-        )})
+        alerts.append(
+            {
+                "level": "info",
+                "kind": "fresh_snow",
+                "m": f.min_freezing_level_m,
+                "text": (f"Fresh snow possible above about {f.min_freezing_level_m} m."),
+            }
+        )
     if f.max_gusts_kmh >= STRONG_GUSTS_KMH:
-        alerts.append({"level": "warn", "kind": "gusts", "kmh": round(f.max_gusts_kmh), "text": (
-            f"Strong gusts up to {f.max_gusts_kmh:.0f} km/h: take care on ridges and exposed sections."
-        )})
+        alerts.append(
+            {
+                "level": "warn",
+                "kind": "gusts",
+                "kmh": round(f.max_gusts_kmh),
+                "text": (
+                    f"Strong gusts up to {f.max_gusts_kmh:.0f} km/h: take care on ridges and exposed sections."
+                ),
+            }
+        )
     if f.total_precipitation_mm >= HEAVY_RAIN_MM and f.max_rain_chance_pct >= 60:
-        alerts.append({"level": "info", "kind": "wet", "mm": round(f.total_precipitation_mm), "text": (
-            f"Wet day: about {f.total_precipitation_mm:.0f} mm of rain or snow expected."
-        )})
+        alerts.append(
+            {
+                "level": "info",
+                "kind": "wet",
+                "mm": round(f.total_precipitation_mm),
+                "text": (
+                    f"Wet day: about {f.total_precipitation_mm:.0f} mm of rain or snow expected."
+                ),
+            }
+        )
     return alerts
 
 
@@ -131,7 +166,8 @@ def gpx_filename(title: str) -> str:
 def to_gpx(title: str, profile: list[list[float]]) -> str:
     name = escape(title)
     points = "\n".join(
-        f'      <trkpt lat="{lat}" lon="{lon}"><ele>{alt}</ele></trkpt>' for _, alt, lat, lon in profile
+        f'      <trkpt lat="{lat}" lon="{lon}"><ele>{alt}</ele></trkpt>'
+        for _, alt, lat, lon in profile
     )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
