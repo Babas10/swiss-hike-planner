@@ -123,6 +123,7 @@ const TEXTS = {
     // warnings
     "Trail closed": "Weg gesperrt",
     "Plain map": "Einfache Karte",
+    "Hikerli map (preview)": "Hikerli-Karte (Vorschau)",
     "Detailed map": "Detaillierte Karte",
     "Follow the signposted diversion.": "Der signalisierten Umleitung folgen.",
     "On the map": "Auf der Karte",
@@ -313,6 +314,7 @@ const TEXTS = {
     // warnings
     "Trail closed": "Chemin fermé",
     "Plain map": "Carte simple",
+    "Hikerli map (preview)": "Carte Hikerli (aperçu)",
     "Detailed map": "Carte détaillée",
     "Follow the signposted diversion.": "Suivez la déviation balisée.",
     "On the map": "Sur la carte",
@@ -503,6 +505,7 @@ const TEXTS = {
     // warnings
     "Trail closed": "Sentiero chiuso",
     "Plain map": "Mappa semplice",
+    "Hikerli map (preview)": "Mappa Hikerli (anteprima)",
     "Detailed map": "Mappa dettagliata",
     "Follow the signposted diversion.": "Segui la deviazione segnalata.",
     "On the map": "Sulla mappa",

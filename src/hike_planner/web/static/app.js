@@ -10,7 +10,8 @@ const COLORS = { hike: "#d4007a", train: "#1f5fbf", bus: "#e6a700", cable: "#d01
 // ---------- map ----------
 
 const WMTS = "https://wmts.geo.admin.ch/1.0.0";
-const map = L.map("map", { zoomControl: true }).setView([46.8, 8.23], 8);
+// Explicit limits: otherwise Leaflet takes them from the tile layers, and the trails overlay starts at 14.
+const map = L.map("map", { zoomControl: true, minZoom: 6, maxZoom: 18 }).setView([46.8, 8.23], 8);
 // swisstopo draws its tiles for high-density screens: detectRetina loads the next zoom
 // level at half size there, so labels have a normal size.
 const swisstopo = (layer, ext, options = {}) => L.tileLayer(
@@ -28,13 +29,21 @@ const BASEMAPS = {
     swisstopo("pixelkarte-farbe", "jpeg"),
     swisstopo("swisstlm3d-wanderwege", "png", { opacity: 0.7 }),
   ]),
+  // Hikerli: swisstopo's vector light map, tuned (see map_style.py), drawn by MapLibre.
+  hikerli: L.layerGroup([
+    L.maplibreGL({ style: "/static/map/summer.json", attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>' }),
+    swisstopo("swisstlm3d-wanderwege", "png", { minZoom: 14, opacity: 0.45 }),
+  ]),
 };
 let basemap = "plain";
-try { if (localStorage.getItem("hikerli.map") === "detailed") basemap = "detailed"; } catch { /* plain */ }
+try { if (localStorage.getItem("hikerli.map") in BASEMAPS) basemap = localStorage.getItem("hikerli.map"); } catch { /* plain */ }
 BASEMAPS[basemap].addTo(map);
-L.control.layers({ [t("Plain map")]: BASEMAPS.plain, [t("Detailed map")]: BASEMAPS.detailed }, null, { position: "topright" }).addTo(map);
+L.control.layers({
+  [t("Plain map")]: BASEMAPS.plain, [t("Detailed map")]: BASEMAPS.detailed, [t("Hikerli map (preview)")]: BASEMAPS.hikerli,
+}, null, { position: "topright" }).addTo(map);
 map.on("baselayerchange", (e) => {
-  try { localStorage.setItem("hikerli.map", e.layer === BASEMAPS.detailed ? "detailed" : "plain"); } catch { /* not remembered */ }
+  const name = Object.keys(BASEMAPS).find((k) => BASEMAPS[k] === e.layer);
+  try { localStorage.setItem("hikerli.map", name); } catch { /* not remembered */ }
 });
 
 const pinsLayer = L.layerGroup().addTo(map);
