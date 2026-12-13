@@ -342,10 +342,10 @@ function fit(bounds, maxZoom = 14) {
   map.fitBounds(bounds, { paddingTopLeft: [40, 40], paddingBottomRight: [40, bottom], maxZoom });
 }
 
+// The hike only: the trains stay drawn, but the view keeps to the hike; zooming out is up to the user.
 function routeBounds() {
   const bounds = L.latLngBounds([]);
   routeLayer.eachLayer((layer) => layer.getBounds && bounds.extend(layer.getBounds()));
-  tripLayer.eachLayer((layer) => layer.getBounds && bounds.extend(layer.getBounds()));
   return bounds;
 }
 
@@ -526,7 +526,6 @@ function drawTrip(c, back, data) {
       .bindTooltip(esc(`${duration(stop.walk_min)} walk ${text} of the hike`), { sticky: true }));
   }
   stopMarkers([{ c, back }], data);
-  fit(routeBounds(), 13);
   if (c) showMapHint();
 }
 
