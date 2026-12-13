@@ -29,22 +29,126 @@ const BASEMAPS = {
     swisstopo("pixelkarte-farbe", "jpeg"),
     swisstopo("swisstlm3d-wanderwege", "png", { opacity: 0.7 }),
   ]),
-  // Hikerli: swisstopo's vector light map, tuned (see map_style.py), drawn by MapLibre.
-  hikerli: L.layerGroup([
-    L.maplibreGL({ style: "/static/map/summer.json", attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>' }),
-    swisstopo("swisstlm3d-wanderwege", "png", { minZoom: 14, opacity: 0.45 }),
-  ]),
+  // Hikerli: swisstopo's vector light map, tuned (see map_style.py) and drawn by MapLibre,
+  // which loads only when this map is shown (see showHikerliMap).
+  hikerli: L.layerGroup([swisstopo("swisstlm3d-wanderwege", "png", { minZoom: 14, opacity: 0.45 })]),
 };
-let basemap = "plain";
-try { if (localStorage.getItem("hikerli.map") in BASEMAPS) basemap = localStorage.getItem("hikerli.map"); } catch { /* plain */ }
-BASEMAPS[basemap].addTo(map);
-L.control.layers({
-  [t("Plain map")]: BASEMAPS.plain, [t("Detailed map")]: BASEMAPS.detailed, [t("Hikerli map (preview)")]: BASEMAPS.hikerli,
-}, null, { position: "topright" }).addTo(map);
+const WEBGL = (() => {
+  try { return !!document.createElement("canvas").getContext("webgl2"); } catch { return false; }
+})();
+let basemap = WEBGL ? "hikerli" : "plain";
+try {
+  const saved = localStorage.getItem("hikerli.map");
+  if (saved in BASEMAPS && (saved !== "hikerli" || WEBGL)) basemap = saved;
+} catch { /* the default */ }
+const choices = { [t("Plain map")]: BASEMAPS.plain, [t("Detailed map")]: BASEMAPS.detailed };
+if (WEBGL) choices[t("Hikerli map")] = BASEMAPS.hikerli;
+L.control.layers(choices, null, { position: "topright" }).addTo(map);
 map.on("baselayerchange", (e) => {
   const name = Object.keys(BASEMAPS).find((k) => BASEMAPS[k] === e.layer);
   try { localStorage.setItem("hikerli.map", name); } catch { /* not remembered */ }
+  mapSeason();
 });
+map.createPane("hikerliMap").style.zIndex = 150; // under the trail tiles (tilePane is 200)
+BASEMAPS.hikerli.on("add", showHikerliMap);
+
+// ---------- the Hikerli map: lazy loading, icons, seasons ----------
+
+const MAPLIBRE = "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl";
+const BRIDGE = "https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js";
+const ICONS = { "hikerli-chalet": "chalet", "hikerli-town": "town", "hikerli-firs": "firs", "hikerli-firs-snow": "firs-snow" };
+const ELEVATION_CREDIT = "Elevation: Mapzen, AWS Terrain Tiles";
+const hikerli = { layer: null, edition: null, line: null, loading: null };
+
+function loadScript(src) {
+  return new Promise((resolve, reject) => {
+    document.head.append(Object.assign(document.createElement("script"), { src, onload: resolve, onerror: reject }));
+  });
+}
+
+async function loadIcons() {
+  const icons = {};
+  await Promise.all(Object.entries(ICONS).map(async ([id, file]) => {
+    const image = new Image();
+    image.src = `/static/map/icons/${file}.svg`;
+    await image.decode();
+    icons[id] = image;
+  }));
+  return icons;
+}
+
+// The drawing library is about 1 MB: it loads the first time this map is shown.
+async function showHikerliMap() {
+  if (hikerli.layer) return;
+  try {
+    hikerli.loading ??= (async () => {
+      document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: `${MAPLIBRE}.css` }));
+      await loadScript(`${MAPLIBRE}.js`);
+      await loadScript(BRIDGE);
+      return loadIcons();
+    })();
+    const icons = await hikerli.loading;
+    if (hikerli.layer || !map.hasLayer(BASEMAPS.hikerli)) return;
+    hikerli.edition = season().edition;
+    hikerli.layer = L.maplibreGL({
+      style: `/static/map/${hikerli.edition}.json`, pane: "hikerliMap",
+      attributionControl: { customAttribution: "" }, // swisstopo is credited by the trail tiles
+    });
+    BASEMAPS.hikerli.addLayer(hikerli.layer);
+    const gl = hikerli.layer.getMaplibreMap();
+    // The styles name the icons; MapLibre asks for each one, after every change of style too.
+    gl.on("styleimagemissing", (e) => {
+      if (icons[e.id] && !gl.hasImage(e.id)) gl.addImage(e.id, icons[e.id], { pixelRatio: 2 });
+    });
+    gl.on("style.load", applySnowLine);
+    mapSeason();
+  } catch {
+    hikerli.loading = null; // offline or blocked: keep the plain map
+    map.removeLayer(BASEMAPS.hikerli);
+    BASEMAPS.plain.addTo(map);
+  }
+}
+
+// Winter from the snow line: typical for the month, moved by the opened hike's forecast
+// (snow on the ground at its highest point, or none). An estimate, and the page says so.
+const SNOW_LINE_BY_MONTH = [900, 1000, 1300, 1700, 2200, 2600, 3000, 3000, 2800, 2200, 1500, 1000];
+function season() {
+  const day = state.day || $("day").value || nextSaturday();
+  let line = SNOW_LINE_BY_MONTH[Number(day.slice(5, 7)) - 1];
+  const f = state.details[state.view]?.forecast;
+  if (f) line = f.snow_depth_cm >= 1 ? Math.min(line, f.elevation_m - 50) : Math.max(line, f.elevation_m + 100);
+  line = Math.round(line / 50) * 50;
+  return { edition: line < 2000 ? "winter" : "summer", line };
+}
+
+function mapSeason() {
+  if (!WEBGL) return;
+  const { edition, line } = season();
+  const shown = map.hasLayer(BASEMAPS.hikerli);
+  $("snow-note").hidden = !(shown && edition === "winter");
+  $("snow-note").textContent = t("Snow above about {m} m: an estimate from the season and the forecast.", { m: line });
+  hikerli.line = line;
+  const gl = hikerli.layer?.getMaplibreMap();
+  if (!gl) return;
+  if (edition !== hikerli.edition) {
+    hikerli.edition = edition;
+    gl.setStyle(`/static/map/${edition}.json`, { diff: false }); // style.load then sets the line
+  } else {
+    applySnowLine();
+  }
+  map.attributionControl.removeAttribution(ELEVATION_CREDIT);
+  if (shown && edition === "winter") map.attributionControl.addAttribution(ELEVATION_CREDIT);
+}
+
+// Same expression as snow_colors in map_style.py: white above the line, fading in over 150 m.
+function applySnowLine() {
+  const gl = hikerli.layer?.getMaplibreMap();
+  if (!gl?.getLayer("snow") || hikerli.line == null) return;
+  gl.setPaintProperty("snow", "color-relief-color", [
+    "interpolate", ["linear"], ["elevation"],
+    hikerli.line - 150, "rgba(255, 255, 255, 0)", hikerli.line, "rgba(255, 255, 255, 0.8)",
+  ]);
+}
 
 const pinsLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
@@ -72,10 +176,14 @@ const state = {
   form: null,        // the form as submitted, saved with the answer in the history
 };
 
+// The base map goes on once the state exists: adding it sets the season from the day.
+BASEMAPS[basemap].addTo(map);
+
 // ---------- prompt ----------
 
 $("day").value = nextSaturday();
 $("day").min = new Date().toISOString().slice(0, 10);
+$("day").addEventListener("change", mapSeason);
 
 const picked = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
 
@@ -286,6 +394,7 @@ function renderSummary() {
     `<b>${esc(f.from)}</b>${f.travel === "car" ? ` ${t("by car")}` : ""}`, esc(short), levelName(f.level),
     hoursName(f.hours), f.question?.trim() ? `“${esc(f.question.trim())}”` : "",
   ].filter(Boolean).join(" · ");
+  mapSeason(); // the day may have changed
 }
 $("edit-search").addEventListener("click", () => {
   document.body.classList.add("editing");
@@ -468,6 +577,7 @@ function renderHike(view, d) {
   leave.addEventListener("change", lookUp);
   if (state.trips[d.id]) renderTrip(d, box);
   else lookUp();
+  mapSeason(); // its forecast moves the snow line
 }
 
 // Warnings first: closed or diverted trails on the route, then snow, wind and rain.

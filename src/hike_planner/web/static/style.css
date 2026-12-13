@@ -394,3 +394,8 @@ details.alert p { margin: 6px 0 4px; color: var(--muted); }
 .swatch.diversion { background: repeating-linear-gradient(90deg, #ef7d00 0 5px, transparent 5px 9px); }
 .alert summary .swatch { margin-right: 6px; }
 .leaflet-control-layers { font-size: 0.8rem; }
+
+/* The winter map's estimated snow line, bottom left above the credits. */
+.snow-note { position: absolute; left: 10px; bottom: 22px; z-index: 500; margin: 0; max-width: min(320px, 70%);
+  padding: 4px 9px; border-radius: 6px; font-size: 0.75rem; color: #2c4a63; background: rgba(255, 255, 255, 0.88);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); pointer-events: none; }

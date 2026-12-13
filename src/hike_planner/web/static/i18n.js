@@ -123,7 +123,8 @@ const TEXTS = {
     // warnings
     "Trail closed": "Weg gesperrt",
     "Plain map": "Einfache Karte",
-    "Hikerli map (preview)": "Hikerli-Karte (Vorschau)",
+    "Hikerli map": "Hikerli-Karte",
+    "Snow above about {m} m: an estimate from the season and the forecast.": "Schnee ab etwa {m} m: eine Schätzung aus Jahreszeit und Prognose.",
     "Detailed map": "Detaillierte Karte",
     "Follow the signposted diversion.": "Der signalisierten Umleitung folgen.",
     "On the map": "Auf der Karte",
@@ -314,7 +315,8 @@ const TEXTS = {
     // warnings
     "Trail closed": "Chemin fermé",
     "Plain map": "Carte simple",
-    "Hikerli map (preview)": "Carte Hikerli (aperçu)",
+    "Hikerli map": "Carte Hikerli",
+    "Snow above about {m} m: an estimate from the season and the forecast.": "Neige au-dessus d'environ {m} m : une estimation d'après la saison et les prévisions.",
     "Detailed map": "Carte détaillée",
     "Follow the signposted diversion.": "Suivez la déviation balisée.",
     "On the map": "Sur la carte",
@@ -505,7 +507,8 @@ const TEXTS = {
     // warnings
     "Trail closed": "Sentiero chiuso",
     "Plain map": "Mappa semplice",
-    "Hikerli map (preview)": "Mappa Hikerli (anteprima)",
+    "Hikerli map": "Mappa Hikerli",
+    "Snow above about {m} m: an estimate from the season and the forecast.": "Neve sopra circa {m} m: una stima da stagione e previsioni.",
     "Detailed map": "Mappa dettagliata",
     "Follow the signposted diversion.": "Segui la deviazione segnalata.",
     "On the map": "Sulla mappa",
