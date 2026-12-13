@@ -20,6 +20,7 @@ IDENTIFY = "https://api3.geo.admin.ch/rest/services/api/MapServer/identify"
 NEAR_M = 50
 M_PER_PX = 5  # identify's tolerance is in pixels: draw the track at 5 m per pixel
 MAX_AGE_S = 3600  # closures change during the day; an hour old is recent enough
+MAX_PATH_POINTS = 300
 
 
 LANGS = ("en", "de", "fr", "it")
@@ -29,8 +30,10 @@ def along(points_wgs84: Sequence[tuple[float, float]], lang: str = "en") -> list
     """Closures and diversions near a track given as (lat, lon) points, without duplicates,
     with their texts in `lang` (en, de, fr or it).
 
-    Each is {"kind": "closure" | "diversion", "title", "reason", "duration", "details", "url"}.
-    Returns [] if the service fails: a missing warning must not break the page.
+    Each is {"kind": "closure" | "diversion", "title", "reason", "duration", "details", "url",
+    "paths"}: a closure's paths are the closed sections, a diversion's the way around, as
+    [lat, lon] lines for the map. Returns [] if the service fails: a missing warning must
+    not break the page.
     """
     if len(points_wgs84) < 2:
         return []
@@ -42,11 +45,23 @@ def along(points_wgs84: Sequence[tuple[float, float]], lang: str = "en") -> list
         return []
     found: dict[str, dict] = {}
     for item in results:
-        a = item.get("attributes", {})
+        a = item.get("properties") or item.get("attributes") or {}
         # One entry per place: the same closure is often recorded for each trail through it.
         key = (a.get("title_de") or "").strip().lower() or str(item.get("featureId"))
-        found.setdefault(key, closure_json(a, lang))
+        entry = found.setdefault(key, closure_json(a, lang) | {"paths": []})
+        path = _path(item.get("geometry"))
+        if path:
+            entry["paths"].append(path)
     return list(found.values())
+
+
+def _path(geometry: dict | None) -> list[list[float]]:
+    """A GeoJSON LineString in LV95 as [lat, lon] points (the layer has only lines)."""
+    if not geometry or geometry.get("type") != "LineString":
+        return []
+    # A few hundred points draw the line well; some closures come with thousands.
+    points = geo.sample([(x, y) for x, y, *_ in geometry["coordinates"]], MAX_PATH_POINTS)
+    return [[round(c, 5) for c in geo.lv95_to_wgs84(x, y)] for x, y in points]
 
 
 def closure_json(a: dict, lang: str = "en") -> dict:
@@ -82,7 +97,8 @@ def _identify(line: list[tuple[float, float]]) -> list[dict]:
             "tolerance": NEAR_M // M_PER_PX,
             "mapExtent": ",".join(f"{v:.0f}" for v in extent),
             "imageDisplay": f"{int((extent[2] - extent[0]) / M_PER_PX)},{int((extent[3] - extent[1]) / M_PER_PX)},96",
-            "returnGeometry": "false",
+            "returnGeometry": "true",
+            "geometryFormat": "geojson",
             "sr": 2056,
             "lang": "en",
         },

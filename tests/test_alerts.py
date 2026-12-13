@@ -81,3 +81,11 @@ def test_closures_use_the_visitors_language_with_fallbacks():
 def test_alerts_carry_their_numbers_for_the_page():
     [alert] = weather_alerts(forecast(snow_depth_cm=35), 1500.4)
     assert (alert["kind"], alert["cm"], alert["top_m"]) == ("deep_snow", 35, 1500)
+
+
+def test_closure_lines_become_short_lat_lon_paths():
+    line = {"type": "LineString", "coordinates": [[2600000 + i, 1200000, 500] for i in range(1000)]}
+    path = closures._path(line)
+    assert len(path) <= closures.MAX_PATH_POINTS
+    assert 46.9 < path[0][0] < 47.0 and 7.4 < path[0][1] < 7.5  # Bern, as [lat, lon]
+    assert closures._path({"type": "Point", "coordinates": [2600000, 1200000]}) == []
