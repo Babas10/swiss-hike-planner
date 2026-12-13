@@ -21,6 +21,12 @@ L.tileLayer(`${WMTS}/ch.swisstopo.swisstlm3d-wanderwege/default/current/3857/{z}
   maxZoom: 18, detectRetina: true, opacity: 0.7,
 }).addTo(map);
 
+// Closed and diverted trails (cantons via the roads office): red dashes, once zoomed in.
+L.tileLayer.wms("https://wms.geo.admin.ch/", {
+  layers: "ch.astra.wanderland-sperrungen_umleitungen", format: "image/png", transparent: true,
+  minZoom: 11, maxZoom: 18, detectRetina: true,
+}).addTo(map);
+
 const pinsLayer = L.layerGroup().addTo(map);
 const routeLayer = L.layerGroup().addTo(map);
 const tripLayer = L.layerGroup().addTo(map);
@@ -97,6 +103,8 @@ $("ask").addEventListener("submit", async (event) => {
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
   Object.assign(state, { travel: picked("travel"), origin: $("from").value.trim(), day: $("day").value, form: readForm() });
+  document.body.classList.remove("editing");
+  renderSummary();
   $("submit").disabled = true;
   setStatus("Reading your request", true);
   try {
@@ -162,10 +170,12 @@ function handleEvent(name, data) {
     state.origin ||= data.origin; // the form's place, not the agent's wording of it
     state.day = data.day;
     state.routes = data.options;
+    renderSummary();
     renderCards();
   } else if (name === "done") {
     setStatus(data.answer || "", false);
-    if (state.form && state.picked && state.routes.length) saveSearch(data.answer || "");
+    askFeedback(state.routes.length ? data.feedback : null);
+    if (state.form && !state.demo && state.picked && state.routes.length) saveSearch(data.answer || "");
     showQuota(data.left);
     if (!state.routes.length) setStatus(data.answer || "No routes found. Try rephrasing.", false);
   } else if (name === "error") {
@@ -176,13 +186,19 @@ function handleEvent(name, data) {
 // ---------- cards ----------
 
 function resetResults() {
-  Object.assign(state, { routes: [], picked: false, origin: null, day: null, selected: null, trips: {}, details: {}, current: null });
+  Object.assign(state, {
+    routes: [], picked: false, origin: null, day: null, selected: null, trips: {}, details: {},
+    current: null, tabs: [], view: "list",
+  });
   $("cards").innerHTML = "";
   $("error").hidden = true;
   pinsLayer.clearLayers();
   routeLayer.clearLayers();
   tripLayer.clearLayers();
   hideElevation();
+  renderTabs();
+  showPane();
+  askFeedback(null);
 }
 
 function setStatus(text, busy) {
@@ -201,6 +217,22 @@ function showError(message) {
   $("error").textContent = message;
   $("error").hidden = false;
 }
+
+// ---------- the search, folded once it has run ----------
+
+// After a search the form folds into one line; "Change search" opens it again.
+function renderSummary() {
+  const f = state.form || readForm();
+  const short = new Date(`${state.day || f.day}T12:00:00`).toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" });
+  $("summary-text").innerHTML = [
+    `<b>${esc(f.from)}</b>${f.travel === "car" ? " by car" : ""}`, esc(short), LEVELS[f.level],
+    HOURS[f.hours], f.question?.trim() ? `“${esc(f.question.trim())}”` : "",
+  ].filter(Boolean).join(" · ");
+}
+$("edit-search").addEventListener("click", () => {
+  document.body.classList.add("editing");
+  $("from").focus();
+});
 
 function renderCards() {
   $("cards").innerHTML = "";
@@ -226,12 +258,14 @@ function renderCards() {
     pinsLayer.addLayer(pin);
     bounds.extend([route.start_lat, route.start_lon]);
   });
-  if (state.selected && state.routes.some((r) => r.id === state.selected)) {
-    markSelected(state.selected);
-    openCardBody(state.selected);
-  } else if (bounds.isValid()) {
-    map.fitBounds(bounds, { padding: [60, 60], maxZoom: 11 });
-  }
+  // The model's final picks replace the search results: drop tabs of hikes it left out.
+  const ids = new Set(state.routes.map((r) => r.id));
+  state.tabs = state.tabs.filter((id) => ids.has(id));
+  if (state.view !== "list" && !ids.has(state.view)) state.view = "list";
+  renderTabs();
+  markSelected(state.selected);
+  if (state.view !== "list") showPane();
+  else if (bounds.isValid()) map.fitBounds(bounds, { padding: [60, 60], maxZoom: 11 });
 }
 
 function statsHtml(r) {
@@ -254,67 +288,152 @@ function trailsHtml(trails) {
 }
 
 function markSelected(id) {
-  document.querySelectorAll(".card").forEach((card) => {
-    const on = card.dataset.id === id;
-    card.classList.toggle("selected", on);
-    if (!on) card.querySelector(".card-body").hidden = true;
-  });
+  document.querySelectorAll(".card").forEach((card) => card.classList.toggle("selected", card.dataset.id === id));
 }
 
+// ---------- tabs: the list of hikes, then one tab per hike opened ----------
+
+const routeById = (id) => state.routes.find((r) => r.id === id);
+// "Zürichsee-Rundweg (Rapperswil SG - Stäfa)" -> "Zürichsee-Rundweg": the tab keeps the name.
+const shortTitle = (title) => title.replace(/\s*\(.*$/, "") || title;
+const routeNumber = (id) => state.routes.findIndex((r) => r.id === id) + 1;
+
+// Clicking a card or a pin opens the hike in its own tab and switches to it.
 async function selectRoute(id) {
-  const card = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
-  if (state.selected === id && !card.querySelector(".card-body").hidden) return;
-  state.selected = id;
-  markSelected(id);
-  tripLayer.clearLayers();
-  hideElevation();
-  card.scrollIntoView({ block: "nearest", behavior: "smooth" });
-  await openCardBody(id);
+  if (!state.tabs.includes(id)) state.tabs.push(id);
+  state.view = id;
+  renderTabs();
+  await showPane();
 }
 
-async function openCardBody(id) {
-  const card = document.querySelector(`.card[data-id="${CSS.escape(id)}"]`);
-  const body = card.querySelector(".card-body");
-  body.hidden = false;
+function closeTab(id) {
+  const at = state.tabs.indexOf(id);
+  state.tabs.splice(at, 1);
+  if (state.view === id) state.view = state.tabs[Math.min(at, state.tabs.length - 1)] ?? "list";
+  renderTabs();
+  showPane();
+}
+
+function renderTabs() {
+  const nav = $("tabs");
+  nav.hidden = !state.tabs.length;
+  const tab = (view, inner, closable) => `<span class="tab ${state.view === view ? "on" : ""}">
+      <button type="button" role="tab" class="tab-open" data-view="${esc(view)}" aria-selected="${state.view === view}">${inner}</button>
+      ${closable ? `<button type="button" class="tab-close" data-close="${esc(view)}" aria-label="Close">×</button>` : ""}</span>`;
+  nav.innerHTML = tab("list", `Hikes <span class="tab-count">${state.routes.length}</span>`, false) +
+    state.tabs.map((id) => tab(id, `<span class="tab-num">${routeNumber(id)}</span><span class="tab-title" title="${esc(routeById(id)?.title || id)}">${esc(shortTitle(routeById(id)?.title || id))}</span>`, true)).join("");
+  nav.querySelectorAll(".tab-open").forEach((b) => b.addEventListener("click", () => {
+    state.view = b.dataset.view;
+    renderTabs();
+    showPane();
+  }));
+  nav.querySelectorAll(".tab-close").forEach((b) => b.addEventListener("click", () => closeTab(b.dataset.close)));
+}
+
+// Show the active tab; a hike's tab also puts the hike on the map.
+async function showPane() {
+  const list = state.view === "list";
+  $("list-view").hidden = !list;
+  $("hike-view").hidden = list;
+  if (state.tabs.length) $("tabs").scrollIntoView({ block: "nearest" });
+  if (list) { $("panel").scrollTop = 0; return; }
+  const id = state.view;
+  if (state.selected !== id) {
+    state.selected = id;
+    markSelected(id);
+    tripLayer.clearLayers();
+    hideElevation();
+  }
+  const view = $("hike-view");
+  view.scrollTop = 0;
+  $("panel").scrollTop = 0;
   if (!state.details[id]) {
-    body.innerHTML = `<p class="trip-note">Loading the route…</p>`;
+    view.innerHTML = `<p class="trip-note">Loading the route…</p>`;
     const query = state.day ? `?day=${state.day}` : "";
     const response = await fetch(`/api/routes/${encodeURIComponent(id)}${query}`);
-    if (!response.ok) { body.innerHTML = `<p class="error">Could not load this route.</p>`; return; }
+    if (!response.ok) { view.innerHTML = `<p class="error">Could not load this route.</p>`; return; }
     state.details[id] = await response.json();
   }
-  if (state.selected !== id) return; // the user clicked another card meanwhile
+  if (state.view !== id) return; // another tab was opened meanwhile
   const d = state.details[id];
   drawRoute(d);
-  renderCardBody(body, d);
+  renderHike(view, d);
 }
 
-function renderCardBody(body, d) {
+// A hike's tab: what matters for the day first (getting there, weather), the rest folded.
+function renderHike(view, d) {
+  const r = routeById(d.id) || d;
   const weather = d.forecast
-    ? `<h3>Weather on ${formatDay(state.day)}</h3><p class="weather">${esc(d.forecast.summary.replace(/^.*?: /, ""))}</p>`
-    : d.forecast_note ? `<h3>Weather</h3><p class="trip-note">${esc(d.forecast_note)}</p>` : "";
-  body.innerHTML = `
-    <h3>Along the way</h3>
-    <ul class="highlights">${d.highlights.slice(0, 4).map((h) => `<li>${esc(h)}</li>`).join("")}</ul>
-    ${weather}
+    ? `<p class="weather">${esc(d.forecast.summary.replace(/^.*?: /, ""))}</p>`
+    : `<p class="trip-note">${esc(d.forecast_note || "No forecast for this day.")}</p>`;
+  const official = /^https:\/\//.test(d.source_url || "")
+    ? `<a class="secondary" href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route ↗</a>`
+    : `<span class="trip-note">Built on the marked trail network</span>`;
+  view.innerHTML = `
+    <header class="hike-head">
+      <span class="num">${routeNumber(d.id) || ""}</span>
+      <div>
+        <h2>${esc(r.title)}</h2>
+        <div class="stats">${statsHtml(r)}</div>
+      </div>
+    </header>
+    ${r.why ? `<p class="why">${esc(r.why)}</p>` : ""}
+    <div class="alerts">${alertsHtml(d)}<p class="alert daylight" hidden></p></div>
     <div class="actions">
       <button type="button" class="secondary" data-action="elevation">Elevation profile</button>
-      ${/^https:\/\//.test(d.source_url || "") ? `<a href="${esc(d.source_url)}" target="_blank" rel="noopener">Official route</a>` : `<span class="trip-note">Built on the marked trail network</span>`}
+      ${official}
     </div>
-    <h3>Getting there</h3>
-    ${state.travel === "car" ? carDirections(d) : `<p class="trip-when">From <b>${esc(state.origin || "Zürich")}</b>
-      on ${formatDay(state.day || nextSaturday())}, leaving after
-      <input class="leave" type="time" required value="${state.trips[d.id]?.time || "08:00"}" aria-label="Leave after"></p>
-    <div class="trip"></div>`}`;
-  body.querySelector('[data-action="elevation"]').addEventListener("click", () => showElevation(d));
+    <section class="hike-section">
+      <h3>Getting there</h3>
+      ${state.travel === "car" ? carDirections(d) : `<p class="trip-when">From <b>${esc(state.origin || "Zürich")}</b>
+        on ${formatDay(state.day || nextSaturday())}, leaving after
+        <input class="leave" type="time" required value="${state.trips[d.id]?.time || "08:00"}" aria-label="Leave after"></p>
+      <div class="trip"></div>`}
+    </section>
+    <section class="hike-section">
+      <h3>Weather${state.day ? ` on ${formatDay(state.day)}` : ""}</h3>
+      ${weather}
+    </section>
+    ${d.highlights.length ? `<details class="hike-section along">
+      <summary><h3>Along the way</h3></summary>
+      <ul class="highlights">${d.highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>
+    </details>` : ""}`;
+  view.querySelector('[data-action="elevation"]').addEventListener("click", () => showElevation(d));
   // Where from and which day were asked on the home page: look the connections up right away.
-  const leave = body.querySelector(".leave");
+  const leave = view.querySelector(".leave");
   if (!leave) return;
-  const box = body.querySelector(".trip");
+  const box = view.querySelector(".trip");
   const lookUp = () => findTrip(d, box, state.origin || "Zürich", state.day || nextSaturday(), leave.value || "08:00");
   leave.addEventListener("change", lookUp);
   if (state.trips[d.id]) renderTrip(d, box);
   else lookUp();
+}
+
+// Warnings first: closed or diverted trails on the route, then snow, wind and rain.
+function alertsHtml(d) {
+  const closures = (d.closures || []).map((c) => `<details class="alert warn">
+      <summary><b>${c.kind === "closure" ? "Trail closed" : "Diversion"}: ${esc(c.title)}</b> · ${esc(c.reason)}, ${esc(c.duration)}</summary>
+      <p>${esc(c.details)}</p>
+      ${/^https:\/\//.test(c.url || "") ? `<a href="${esc(c.url)}" target="_blank" rel="noopener">More information ↗</a>` : ""}
+    </details>`).join("");
+  return closures + (d.alerts || []).map((a) => `<p class="alert ${a.level}">${esc(a.text)}</p>`).join("");
+}
+
+// Daylight: when would the hiker finish with the train they picked, compared with sunset?
+const DAYLIGHT_MARGIN_MIN = 45;
+function updateDaylight(d, data, conn) {
+  const box = $("hike-view").querySelector(".daylight");
+  if (!box) return;
+  const sunset = d.forecast?.sunset?.slice(11, 16);
+  if (!conn || !sunset) { box.hidden = true; return; }
+  const finish = new Date(new Date(conn.arrival).getTime() + ((data.start_stop.walk_min || 0) + data.hike_min) * 60000);
+  const minutes = (hm) => +hm.slice(0, 2) * 60 + +hm.slice(3, 5);
+  const left = minutes(sunset) - minutes(hhmm(finish.toISOString()));
+  box.hidden = left > DAYLIGHT_MARGIN_MIN;
+  box.className = `alert daylight ${left < 0 ? "warn" : "info"}`;
+  box.textContent = left < 0
+    ? `With this train you'd finish around ${hhmm(finish.toISOString())}, after sunset (${sunset}). Take an earlier one, or bring a headlamp.`
+    : `With this train you'd finish around ${hhmm(finish.toISOString())}, only ${left} min before sunset (${sunset}).`;
 }
 
 // By car: a directions link to the start, and a warning if the hike ends elsewhere.
@@ -498,6 +617,7 @@ function renderTrip(d, box) {
   box.querySelectorAll(".conn").forEach((button) =>
     button.addEventListener("click", () => { t[which] = +button.dataset.i; renderTrip(d, box); }));
   drawTrip(conns[t[which]], back, data);
+  updateDaylight(d, data, data.outbound[t.out]);
 }
 
 // The map's key, for this connection only: the colours it uses, in the order they appear.
@@ -628,6 +748,43 @@ function addArrows(path, color) {
   }
 }
 
+// ---------- feedback: 👍 / 👎 on an answer, recorded with its trace in Langfuse ----------
+
+function askFeedback(token) {
+  const form = $("feedback");
+  form.dataset.token = token || "";
+  form.hidden = !token;
+  form.querySelector(".feedback-ask").hidden = false;
+  form.querySelector(".feedback-more").hidden = true;
+  form.querySelector(".feedback-thanks").hidden = true;
+  $("feedback-comment").value = "";
+}
+
+async function sendFeedback(helpful, comment = "") {
+  const form = $("feedback");
+  form.querySelector(".feedback-ask").hidden = true;
+  form.querySelector(".feedback-more").hidden = true;
+  form.querySelector(".feedback-thanks").hidden = false;
+  try {
+    await fetch("/api/feedback", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: form.dataset.token, helpful, comment }),
+    });
+  } catch { /* a lost rating is not worth an error message */ }
+}
+
+$("feedback").querySelectorAll(".vote").forEach((button) => button.addEventListener("click", () => {
+  if (button.dataset.helpful === "1") return sendFeedback(true);
+  // Not useful: ask what was wrong, which says far more than the vote.
+  $("feedback").querySelector(".feedback-ask").hidden = true;
+  $("feedback").querySelector(".feedback-more").hidden = false;
+  $("feedback-comment").focus();
+}));
+$("feedback").addEventListener("submit", (e) => {
+  e.preventDefault();
+  sendFeedback(false, $("feedback-comment").value.trim());
+});
+
 // ---------- history ----------
 
 // Past searches live in this browser only (localStorage): no account, nothing more on the
@@ -679,6 +836,8 @@ function openSearch(entry) {
     travel: entry.travel, origin: entry.origin, day: entry.day, routes: entry.routes,
     picked: true, form: entry.form, current: entry.id,
   });
+  document.body.classList.remove("editing");
+  renderSummary();
   renderCards();
   setStatus(entry.answer, false);
   renderHistory();
@@ -726,6 +885,9 @@ if (location.hash === "#demo") playDemo();
 async function playDemo() {
   const demo = await (await fetch("/static/demo.json")).json();
   $("question").value = demo.question;
+  state.form = readForm();
+  state.demo = true; // a replay: not saved in your searches
+  renderSummary();
   document.body.classList.replace("landing", "explore");
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
@@ -738,8 +900,7 @@ async function playDemo() {
   const first = state.routes[0];
   await selectRoute(first.id);
   showElevation(state.details[first.id]);
-  const body = document.querySelector(`.card[data-id="${CSS.escape(first.id)}"] .card-body`);
-  const leave = body.querySelector(".leave");
+  const leave = $("hike-view").querySelector(".leave");
   leave.value = "09:00";
   leave.dispatchEvent(new Event("change"));
 }

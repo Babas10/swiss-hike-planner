@@ -29,7 +29,7 @@
     <p id="map-hint" class="map-hint" hidden>Tap or hover the round stops for times and platforms.</p>
   </section>
 
-  <section class="panel">
+  <section class="panel" id="panel">
     <header class="brand">
       <div class="brand-row">
         <h1>Swiss Hike Planner</h1>
@@ -37,6 +37,11 @@
       </div>
       <p class="tagline">Describe the hike you want. Official routes, mountain weather and live timetables.</p>
     </header>
+
+    <div id="summary" class="search-summary">
+      <span id="summary-text"></span>
+      <button type="button" id="edit-search" class="secondary">Change search</button>
+    </div>
 
     <form id="ask" class="ask">
       <fieldset class="seg" aria-label="Getting there">
@@ -111,9 +116,25 @@
     </form>
 
     <div id="results" class="results">
-      <p id="status" class="status" aria-live="polite"></p>
-      <ol id="cards" class="cards"></ol>
-      <p id="error" class="error" hidden></p>
+      <nav id="tabs" class="tabs" role="tablist" aria-label="Hikes" hidden></nav>
+      <div id="list-view" role="tabpanel">
+        <p id="status" class="status" aria-live="polite"></p>
+        <form id="feedback" class="feedback" hidden>
+          <div class="feedback-ask">
+            <span>Were these hikes useful?</span>
+            <button type="button" class="vote" data-helpful="1" aria-label="Yes, useful">👍</button>
+            <button type="button" class="vote" data-helpful="0" aria-label="Not useful">👎</button>
+          </div>
+          <div class="feedback-more" hidden>
+            <textarea id="feedback-comment" rows="2" maxlength="500" placeholder="What was missing or wrong? (optional)"></textarea>
+            <button type="submit" class="secondary">Send</button>
+          </div>
+          <p class="feedback-thanks" hidden>Thanks, that helps improve the planner.</p>
+        </form>
+        <ol id="cards" class="cards"></ol>
+        <p id="error" class="error" hidden></p>
+      </div>
+      <article id="hike-view" class="hike-view" role="tabpanel" hidden></article>
     </div>
   </section>
 </main>
@@ -134,7 +155,6 @@
         <span class="why"></span>
       </span>
     </button>
-    <div class="card-body" hidden></div>
   </li>
 </template>
 
