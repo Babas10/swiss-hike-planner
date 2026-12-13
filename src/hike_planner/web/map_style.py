@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import httpx
@@ -83,11 +84,54 @@ RELIEF = {"id": "relief", "type": "raster", "source": "relief_images"}
 DETAIL_ZOOM = 13
 SWITZERLAND = [5.9, 45.8, 10.5, 47.9]  # with Liechtenstein: swisstopo's images stop here
 
-# Chalets instead of dots: villages from zoom 10, hamlets and single farms from 11, a few
-# roofs for towns. The names move right to make room, and an icon shows only with its name.
+# Chalets instead of dots: a cluster of chalets for villages from zoom 10, a single one for
+# hamlets and farms from 11, a church among chalets for towns. The names move right to make
+# room, and an icon shows only with its name. From zoom 14 each building is drawn instead.
 VILLAGES_ZOOM = 10
 HAMLETS_ZOOM = 11
-NAME_BESIDE_ICON = ["literal", [0.9, 0.15]]
+BUILDINGS_ZOOM = 14
+# Zooms here are MapLibre's: one less than the page's (Leaflet's), whose tiles are half the size.
+NAME_BESIDE_CHALET = ["literal", [0.9, 0.15]]
+NAME_BESIDE_VILLAGE = [
+    "match",
+    ["get", "class"],
+    "town",
+    ["literal", [1.8, 0.3]],
+    ["literal", [1.3, 0.2]],
+]
+
+# One chalet per building from zoom 14, a church for places of worship. Tanks, greenhouses,
+# towers and the like stay out; MapLibre leaves out chalets that would overlap, so dense
+# areas thin out by themselves. Drawn under the names, which win any overlap.
+NOT_HOUSES = [
+    "storage_tank",
+    "greenhouse",
+    "construction",
+    "tower",
+    "chimney",
+    "underground",
+    "roof",
+    "covered_bridge",
+]
+BUILDINGS = {
+    "id": "building_chalets",
+    "type": "symbol",
+    "source": "base_v1.0.0",
+    "source-layer": "building",
+    "minzoom": BUILDINGS_ZOOM,
+    "filter": ["!", ["in", ["get", "class"], ["literal", NOT_HOUSES]]],
+    "layout": {
+        "icon-image": [
+            "match",
+            ["get", "class"],
+            "place_of_worship",
+            "hikerli-church",
+            "hikerli-chalet",
+        ],
+        "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.6, 16, 1.05],
+        "icon-padding": 0,
+    },
+}
 
 # Forests get a pattern of small firs over swisstopo's green, from zoom 11.
 FIRS = {
@@ -169,11 +213,8 @@ def tune(style: dict) -> dict:
         if layer["id"] in ROAD_LAYERS:
             layer.setdefault("paint", {})["line-opacity"] = ROAD_OPACITY
         if layer["id"] == "place_town_village":
-            _chalets(
-                layer,
-                VILLAGES_ZOOM,
-                ["match", ["get", "class"], "town", "hikerli-town", "hikerli-chalet"],
-            )
+            icon = ["match", ["get", "class"], "town", "hikerli-town", "hikerli-village"]
+            _chalets(layer, VILLAGES_ZOOM, icon, NAME_BESIDE_VILLAGE)
         if layer["id"] == "place_other":
             hamlet = [
                 "match",
@@ -182,7 +223,9 @@ def tune(style: dict) -> dict:
                 "hikerli-chalet",
                 "",
             ]
-            _chalets(layer, HAMLETS_ZOOM, hamlet)
+            _chalets(layer, HAMLETS_ZOOM, hamlet, NAME_BESIDE_CHALET)
+        if layer["type"] == "symbol" and BUILDINGS not in layers:
+            layers.append(BUILDINGS)  # under every name and label
         layers.append(layer)
         if layer["id"] == "landcover":
             layers.append(FIRS)
@@ -200,35 +243,29 @@ def tune(style: dict) -> dict:
     return {**style, "name": "Hikerli summer", "sources": sources, "layers": layers}
 
 
-def _chalets(layer: dict, zoom: int, icon: list) -> None:
-    """From `zoom` on, draw `icon` instead of swisstopo's dot, with the name beside it."""
+def _chalets(layer: dict, zoom: int, icon: list, beside: list) -> None:
+    """Between `zoom` and BUILDINGS_ZOOM, draw `icon` instead of swisstopo's dot, with the
+    name `beside` it; from BUILDINGS_ZOOM on, the buildings are drawn and the name alone."""
     layout, paint = layer["layout"], layer["paint"]
     dots = layout["icon-image"]  # ["step", ["zoom"], default, stop, value, ...]
     kept = [x for stop, value in zip(dots[3::2], dots[4::2]) if stop < zoom for x in (stop, value)]
-    layout["icon-image"] = [*dots[:3], *kept, zoom, icon]
+    layout["icon-image"] = [*dots[:3], *kept, zoom, icon, BUILDINGS_ZOOM, ""]
     offset = layout.get("text-offset", ["literal", [0, 0]])
-    beside = NAME_BESIDE_ICON
     if layer["id"] == "place_other":  # its other places (areas, localities) have no icon
-        beside = [
-            "match",
-            ["get", "class"],
-            ["hamlet", "isolated_dwelling"],
-            NAME_BESIDE_ICON,
-            offset,
-        ]
-    layout["text-offset"] = ["step", ["zoom"], offset, zoom, beside]
+        beside = ["match", ["get", "class"], ["hamlet", "isolated_dwelling"], beside, offset]
+    layout["text-offset"] = ["step", ["zoom"], offset, zoom, beside, BUILDINGS_ZOOM, offset]
     paint["icon-opacity"] = paint["text-opacity"]
 
 
 def winter(summer: dict) -> dict:
-    """The winter edition: a frosty palette, snowy firs and the snow layer over the relief."""
-    style = copy.deepcopy(summer)
+    """The winter edition: a frosty palette, snow on the firs and roofs, and the snow layer
+    over the relief."""
+    # Every Hikerli icon has a snowy twin: "hikerli-chalet" becomes "hikerli-chalet-snow".
+    style = json.loads(re.sub(r'"(hikerli-[a-z]+)"', r'"\1-snow"', json.dumps(summer)))
     layers = []
     for layer in style["layers"]:
         for prop, color in WINTER_COLORS.get(layer["id"], {}).items():
             layer.setdefault("paint", {})[prop] = color
-        if layer["id"] == FIRS["id"]:
-            layer["paint"]["fill-pattern"] = "hikerli-firs-snow"
         layers.append(layer)
         if layer["id"] == RELIEF["id"]:
             layers.append(SNOW)

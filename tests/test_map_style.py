@@ -1,4 +1,5 @@
 import json
+import re
 
 import pytest
 
@@ -64,11 +65,12 @@ def test_villages_become_chalets_when_zoomed_in():
         map_style.VILLAGES_ZOOM,
         icons[6],
     ]
-    assert "hikerli-chalet" in json.dumps(icons[6]) and "hikerli-town" in json.dumps(icons[6])
+    assert "hikerli-village" in json.dumps(icons[6]) and "hikerli-town" in json.dumps(icons[6])
+    assert icons[-2:] == [map_style.BUILDINGS_ZOOM, ""]  # then the buildings take over
     assert (
         village["paint"]["icon-opacity"] == village["paint"]["text-opacity"]
     )  # an icon only with its name
-    assert tuned["place_other"]["layout"]["icon-image"][-2] == map_style.HAMLETS_ZOOM
+    assert tuned["place_other"]["layout"]["icon-image"][-4] == map_style.HAMLETS_ZOOM
 
 
 def test_forests_get_firs_right_above_swisstopo_green():
@@ -101,3 +103,20 @@ def test_tune_loads_the_heavy_rock_layers_only_when_zoomed_in():
     base["layers"].append({"id": "hachure", "type": "fill", "source": "relief_v1.0.0"})
     hachure = next(layer for layer in map_style.tune(base)["layers"] if layer["id"] == "hachure")
     assert hachure["minzoom"] == map_style.DETAIL_ZOOM
+
+
+def test_buildings_become_chalets_under_the_names():
+    base = full_style()
+    base["layers"].insert(0, {"id": "contour_line_pt", "type": "symbol"})
+    ids = [layer["id"] for layer in map_style.tune(base)["layers"]]
+    assert (
+        ids.index("building_chalets")
+        < ids.index("contour_line_pt")
+        < ids.index("place_town_village")
+    )
+
+
+def test_winter_puts_snow_on_every_icon():
+    winter = json.dumps(map_style.winter(map_style.tune(full_style())))
+    icons = set(re.findall(r'"(hikerli-[a-z-]+)"', winter))
+    assert icons and all(icon.endswith("-snow") for icon in icons)
