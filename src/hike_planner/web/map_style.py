@@ -111,7 +111,16 @@ HOUSES = {
     "minzoom": BUILDINGS_ZOOM - 1,
     "filter": ["==", ["get", "class"], "residential"],
     "paint": {
-        "fill-pattern": "hikerli-houses",
+        # The pattern keeps its size on screen, so closer in it gets fewer chalets per tile.
+        "fill-pattern": [
+            "step",
+            ["zoom"],
+            "hikerli-houses",
+            BUILDINGS_ZOOM + 1,
+            "hikerli-houses-few",
+            BUILDINGS_ZOOM + 2,
+            "hikerli-houses-fewer",
+        ],
         "fill-opacity": [
             "interpolate",
             ["linear"],
@@ -288,7 +297,7 @@ def winter(summer: dict) -> dict:
     """The winter edition: a frosty palette, snow on the firs and roofs, and the snow layer
     over the relief."""
     # Every Hikerli icon has a snowy twin: "hikerli-chalet" becomes "hikerli-chalet-snow".
-    style = json.loads(re.sub(r'"(hikerli-[a-z]+)"', r'"\1-snow"', json.dumps(summer)))
+    style = json.loads(re.sub(r'"(hikerli-[a-z-]+)"', r'"\1-snow"', json.dumps(summer)))
     layers = []
     for layer in style["layers"]:
         for prop, color in WINTER_COLORS.get(layer["id"], {}).items():

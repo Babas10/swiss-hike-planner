@@ -119,6 +119,13 @@ def test_chalets_fill_only_built_up_areas_and_churches_stay_under_the_names():
     ]
     houses = next(layer for layer in tuned if layer["id"] == "village_chalets")
     assert houses["filter"] == ["==", ["get", "class"], "residential"]
+    assert houses["paint"]["fill-pattern"][-1] == "hikerli-houses-fewer"
+    snowy = next(
+        layer
+        for layer in map_style.winter(map_style.tune(base))["layers"]
+        if layer["id"] == "village_chalets"
+    )
+    assert snowy["paint"]["fill-pattern"][-1] == "hikerli-houses-fewer-snow"
     assert ids.index("churches") < ids.index("contour_line_pt") < ids.index("place_town_village")
 
 

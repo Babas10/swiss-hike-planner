@@ -57,7 +57,7 @@ BASEMAPS.hikerli.on("add", showHikerliMap);
 const MAPLIBRE = "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-gl";
 const BRIDGE = "https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js";
 // Each icon has a snowy twin for the winter map: "hikerli-chalet" and "hikerli-chalet-snow".
-const ICONS = Object.fromEntries(["chalet", "village", "town", "church", "firs", "houses"]
+const ICONS = Object.fromEntries(["chalet", "village", "town", "church", "firs", "houses", "houses-few", "houses-fewer"]
   .flatMap((name) => [[`hikerli-${name}`, name], [`hikerli-${name}-snow`, `${name}-snow`]]));
 const ELEVATION_CREDIT = "Elevation: Mapzen, AWS Terrain Tiles";
 const hikerli = { layer: null, edition: null, line: null, loading: null };
