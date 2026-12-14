@@ -42,6 +42,11 @@ app:
   # Langfuse server for traces (empty: tracing off). LANGFUSE_PUBLIC_KEY and
   # LANGFUSE_SECRET_KEY come with the API keys (Vault secret/hikerli).
   langfuseUrl: ""
+  # Sign-in with Keycloak (empty: no sign-in, every visitor is anonymous). With it, visitors
+  # get one free question and then sign in; HIKE_OIDC_CLIENT_SECRET and HIKE_SESSION_KEY
+  # come with the API keys (Vault secret/hikerli).
+  oidcIssuer: ""            # https://auth.hikerli.ch/realms/hikerli
+  publicUrl: ""             # https://hikerli.ch: where Keycloak sends people back
   resources:
     requests: {cpu: 100m, memory: 256Mi}
     limits: {memory: 1Gi}
