@@ -1,0 +1,121 @@
+/* Hikerli's look over Keycloak's login pages: the app's colours (style.css), its system
+   font, the town icon as the logo and a faint forest behind the card. */
+:root {
+  --hk-bg: #f6f5f1;
+  --hk-panel: #ffffff;
+  --hk-text: #1f2421;
+  --hk-muted: #69706b;
+  --hk-border: #e2e0d8;
+  --hk-accent: #c8102e;
+  --hk-accent-dark: #a50d26;
+  --hk-link: #1f5fbf;
+  --pf-v5-global--FontFamily--text: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --pf-v5-global--FontFamily--heading: system-ui, -apple-system, "Segoe UI", sans-serif;
+  --pf-v5-global--primary-color--100: var(--hk-accent);
+  --pf-v5-global--primary-color--200: var(--hk-accent-dark);
+  --pf-v5-global--link--Color: var(--hk-link);
+  --pf-v5-global--link--Color--hover: var(--hk-link);
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--hk-accent);
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--hk-accent-dark);
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--hk-accent-dark);
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--hk-accent-dark);
+  --pf-v5-c-button--BorderRadius: 8px;
+  --pf-v5-c-form-control--focus--BorderBottomColor: var(--hk-accent);
+  --pf-v5-c-form-control--hover--BorderBottomColor: var(--hk-accent);
+}
+html.pf-v5-theme-dark {
+  --hk-bg: #161816;
+  --hk-panel: #1f2220;
+  --hk-text: #e8e9e6;
+  --hk-muted: #9aa19c;
+  --hk-border: #333833;
+  --hk-link: #8db8f5;
+}
+
+.login-pf body,
+body#keycloak-bg {
+  background: var(--hk-bg);
+  color: var(--hk-text);
+}
+/* A faint forest of the map's firs, fading out towards the top. */
+body#keycloak-bg::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  background: url("../img/firs.svg") repeat;
+  background-size: 96px 96px;
+  opacity: 0.16;
+  -webkit-mask-image: linear-gradient(to top, #000 0%, transparent 85%);
+  mask-image: linear-gradient(to top, #000 0%, transparent 85%);
+}
+.pf-v5-c-login__container {
+  grid-template-columns: min(30rem, calc(100vw - 32px));
+}
+
+/* The brand: the town icon and the name, in the app's style. */
+#kc-header-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  color: var(--hk-text) !important;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 0;
+  text-transform: none;
+}
+#kc-header-wrapper::before {
+  content: "";
+  width: 52px;
+  height: 52px;
+  background: url("../img/town.svg") no-repeat center / contain;
+}
+
+/* The card. */
+.pf-v5-c-login__main {
+  background: var(--hk-panel);
+  border: 1px solid var(--hk-border);
+  border-radius: 12px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.12);
+  overflow: hidden;
+}
+.pf-v5-c-login__main-header .pf-v5-c-title {
+  font-size: 1.5rem;
+  font-weight: 650;
+}
+.pf-v5-c-form__label-text,
+.pf-v5-c-login__main-footer-band {
+  color: var(--hk-muted);
+}
+.pf-v5-c-login__main-footer-band {
+  background: transparent;
+  border-top: 1px solid var(--hk-border);
+}
+.pf-v5-c-button.pf-m-primary {
+  font-weight: 600;
+}
+a,
+.pf-v5-c-button.pf-m-link {
+  color: var(--hk-link);
+}
+
+/* Keycloak's dark styles set the button colours on the buttons themselves: set ours there
+   too, so the main button stays Swiss red in both themes. */
+html .pf-v5-c-button.pf-m-primary {
+  --pf-v5-c-button--m-primary--BackgroundColor: var(--hk-accent);
+  --pf-v5-c-button--m-primary--Color: #ffffff;
+  --pf-v5-c-button--m-primary--hover--BackgroundColor: var(--hk-accent-dark);
+  --pf-v5-c-button--m-primary--hover--Color: #ffffff;
+  --pf-v5-c-button--m-primary--focus--BackgroundColor: var(--hk-accent-dark);
+  --pf-v5-c-button--m-primary--focus--Color: #ffffff;
+  --pf-v5-c-button--m-primary--active--BackgroundColor: var(--hk-accent-dark);
+  --pf-v5-c-button--m-primary--active--Color: #ffffff;
+}
+
+/* Phones: a 16px margin around the card, like the app. */
+@media (max-width: 576px) {
+  .pf-v5-c-login__main {
+    margin: 0 16px;
+  }
+}
