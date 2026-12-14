@@ -222,15 +222,70 @@ $("question").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); }
 });
 
-loadQuota();
+// ---------- questions left and sign-in ----------
+// Anonymous visitors get a free question; then an account keeps them asking (see auth.py).
+
+const PENDING_KEY = "hikerli.pending";  // the question typed before signing in
+let quota = null;
+
+loadQuota().then(resumePending);
 async function loadQuota() {
-  try { showQuota((await (await fetch("/api/quota")).json()).left); } catch { /* not essential */ }
+  try { quota = await (await fetch("/api/quota")).json(); } catch { return; /* not essential */ }
+  showQuota(quota.left);
+  showAccount();
 }
 function showQuota(left) {
   if (left === null || left === undefined) return;
-  $("quota").textContent = left === 0 ? t("No questions left today, come back tomorrow")
+  if (quota) quota.left = left;
+  $("quota").textContent = left === 0 && quota?.accounts && !quota.account ? t("Sign in to keep asking")
+    : left === 0 ? t("No questions left today, come back tomorrow")
     : left === 1 ? t("1 question left today") : t("{n} questions left today", { n: left });
   $("quota").hidden = false;
+}
+function showAccount() {
+  const box = $("account");
+  box.hidden = !quota?.accounts;
+  if (box.hidden) return;
+  box.replaceChildren();
+  if (quota.account) {
+    const name = document.createElement("span");
+    name.textContent = quota.account.name || t("Signed in");
+    const out = Object.assign(document.createElement("a"), { href: "/auth/logout", textContent: t("Sign out") });
+    box.append(name, " · ", out);
+  } else {
+    const link = Object.assign(document.createElement("a"), { href: signInUrl(), textContent: t("Sign in") });
+    box.append(link);
+  }
+}
+function signInUrl(register = false) {
+  const next = encodeURIComponent(location.pathname + location.search.replace(/[?&]signin=failed/, "") + location.hash);
+  return `/auth/login?next=${next}&lang=${LANG}${register ? "&register=1" : ""}`;
+}
+function needsSignIn() {
+  return quota?.accounts && !quota.account && quota.left === 0;
+}
+function askToSignIn(question, form) {
+  // Kept for the trip to Keycloak and back: it runs as soon as the visitor returns signed in.
+  try { sessionStorage.setItem(PENDING_KEY, JSON.stringify({ question, form })); } catch { /* private mode */ }
+  $("signin-text").textContent = t("You have had your free question. Sign in or create an account to ask {n} questions a day: your question will run as soon as you are back.", { n: quota?.per_day ?? 5 });
+  $("signin-login").href = signInUrl();
+  $("signin-register").href = signInUrl(true);
+  $("signin-dialog").showModal();
+}
+$("signin-close").addEventListener("click", () => {
+  try { sessionStorage.removeItem(PENDING_KEY); } catch { /* nothing kept */ }
+  $("signin-dialog").close();
+});
+function resumePending() {
+  if (new URLSearchParams(location.search).get("signin") === "failed") {
+    history.replaceState(null, "", location.pathname + location.hash);
+    showLimitDialog(t("Signing in did not work. Please try again."), t("Sign in"));
+  }
+  let pending = null;
+  try { pending = JSON.parse(sessionStorage.getItem(PENDING_KEY) || "null"); } catch { /* none */ }
+  if (!pending || !quota?.account) return;
+  sessionStorage.removeItem(PENDING_KEY);
+  runSearch(pending.question, pending.form);
 }
 
 $("ask").addEventListener("submit", (event) => {
@@ -252,6 +307,7 @@ $("refine").addEventListener("submit", (event) => {
 });
 
 async function runSearch(question, form, previous = null) {
+  if (needsSignIn()) return askToSignIn(question, form);
   document.body.classList.replace("landing", "explore");
   setTimeout(() => map.invalidateSize(), 50);
   resetResults();
@@ -263,7 +319,13 @@ async function runSearch(question, form, previous = null) {
   try {
     await streamEvents("/api/options", { question }, handleEvent);
   } catch (err) {
-    if (err.limitReached) {
+    if (err.signIn) {
+      setStatus("", false);
+      if (previous) openSearch(previous);
+      else document.body.classList.replace("explore", "landing");
+      if (quota) quota.left = 0;
+      askToSignIn(question, form);
+    } else if (err.limitReached) {
       setStatus("", false);
       // Nothing new to show: back to the hikes before, or to the start page.
       if (previous) openSearch(previous);
@@ -287,7 +349,7 @@ async function streamEvents(url, body, onEvent) {
   if (!response.ok) {
     let detail = `Server error ${response.status}`;
     try { detail = (await response.json()).detail || detail; } catch { /* keep the status */ }
-    throw Object.assign(new Error(detail), { limitReached: response.status === 429 });
+    throw Object.assign(new Error(detail), { limitReached: response.status === 429, signIn: response.status === 401 });
   }
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
@@ -367,7 +429,8 @@ function setStatus(text, busy) {
   $("status").classList.toggle("busy", busy);
 }
 
-function showLimitDialog(message) {
+function showLimitDialog(message, title = t("See you tomorrow")) {
+  $("limit-title").textContent = title;
   $("limit-text").textContent = message;
   $("limit-dialog").showModal();
 }

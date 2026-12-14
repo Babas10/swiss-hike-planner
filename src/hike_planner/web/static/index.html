@@ -35,6 +35,7 @@
       <div class="brand-row">
         <h1 data-i18n>Swiss Hike Planner</h1>
         <button type="button" id="history-open" class="secondary history-open" data-i18n hidden>Your searches</button>
+        <span id="account" class="account" hidden></span>
         <select id="lang" class="lang" aria-label="Language" data-i18n-label>
           <option value="en">EN</option><option value="de">DE</option><option value="fr">FR</option><option value="it">IT</option>
         </select>
@@ -148,6 +149,15 @@
   </section>
 </main>
 
+<dialog id="signin-dialog" class="limit-dialog" aria-labelledby="signin-title">
+  <h2 id="signin-title" data-i18n>Keep planning with an account</h2>
+  <p id="signin-text"></p>
+  <div class="dialog-actions">
+    <button type="button" id="signin-close" class="secondary" data-i18n>Not now</button>
+    <a id="signin-register" class="button secondary" href="/auth/login?register=1" data-i18n>Create an account</a>
+    <a id="signin-login" class="button" href="/auth/login" data-i18n>Sign in</a>
+  </div>
+</dialog>
 <dialog id="limit-dialog" class="limit-dialog" aria-labelledby="limit-title">
   <h2 id="limit-title" data-i18n>See you tomorrow</h2>
   <p id="limit-text"></p>

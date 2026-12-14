@@ -40,6 +40,15 @@ function translatePage() {
 
 const TEXTS = {
   de: {
+    "Sign in": "Anmelden",
+    "Sign out": "Abmelden",
+    "Signed in": "Angemeldet",
+    "Sign in to keep asking": "Melde dich an, um weiter zu fragen",
+    "Keep planning with an account": "Mit einem Konto weiterplanen",
+    "You have had your free question. Sign in or create an account to ask {n} questions a day: your question will run as soon as you are back.": "Deine Gratisfrage ist verbraucht. Melde dich an oder erstelle ein Konto, um {n} Fragen pro Tag zu stellen: Deine Frage läuft, sobald du zurück bist.",
+    "Not now": "Nicht jetzt",
+    "Create an account": "Konto erstellen",
+    "Signing in did not work. Please try again.": "Die Anmeldung hat nicht geklappt. Bitte versuche es nochmals.",
     // page
     "Swiss Hike Planner": "Schweizer Wanderplaner",
     "Describe the hike you want. Official routes, mountain weather and live timetables.": "Beschreibe die Wanderung, die du suchst. Offizielle Routen, Bergwetter und aktuelle Fahrpläne.",
@@ -232,6 +241,15 @@ const TEXTS = {
   },
 
   fr: {
+    "Sign in": "Se connecter",
+    "Sign out": "Se déconnecter",
+    "Signed in": "Connecté",
+    "Sign in to keep asking": "Connectez-vous pour continuer",
+    "Keep planning with an account": "Continuez avec un compte",
+    "You have had your free question. Sign in or create an account to ask {n} questions a day: your question will run as soon as you are back.": "Vous avez utilisé votre question gratuite. Connectez-vous ou créez un compte pour poser {n} questions par jour : votre question partira dès votre retour.",
+    "Not now": "Pas maintenant",
+    "Create an account": "Créer un compte",
+    "Signing in did not work. Please try again.": "La connexion n'a pas fonctionné. Veuillez réessayer.",
     // page
     "Swiss Hike Planner": "Planificateur de randonnées",
     "Describe the hike you want. Official routes, mountain weather and live timetables.": "Décrivez la randonnée que vous cherchez. Itinéraires officiels, météo de montagne et horaires en direct.",
@@ -424,6 +442,15 @@ const TEXTS = {
   },
 
   it: {
+    "Sign in": "Accedi",
+    "Sign out": "Esci",
+    "Signed in": "Connesso",
+    "Sign in to keep asking": "Accedi per continuare a chiedere",
+    "Keep planning with an account": "Continua con un account",
+    "You have had your free question. Sign in or create an account to ask {n} questions a day: your question will run as soon as you are back.": "Hai usato la tua domanda gratuita. Accedi o crea un account per fare {n} domande al giorno: la tua domanda partirà appena torni.",
+    "Not now": "Non ora",
+    "Create an account": "Crea un account",
+    "Signing in did not work. Please try again.": "L'accesso non è riuscito. Riprova.",
     // page
     "Swiss Hike Planner": "Pianificatore di escursioni",
     "Describe the hike you want. Official routes, mountain weather and live timetables.": "Descrivi l'escursione che cerchi. Percorsi ufficiali, meteo di montagna e orari in tempo reale.",
