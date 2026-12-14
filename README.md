@@ -228,6 +228,10 @@ helm install hikerli deploy/helm/hikerli    # then follow the printed steps to l
 - [x] Other models through OpenRouter (DeepSeek, Gemini, ...)
 - [x] Evaluation suite and results table
 - [x] Container images, Helm chart, daily limits and injection checks
+- [x] Hikerli map: summer and winter editions, chalets, firs and a snow line
+- [x] Trail closures, GPX export, shared links, SBB links, DE/FR/IT
+- [ ] Sign in with Keycloak: one free question, then an account (Google login later)
+- [ ] Trains moving along the map: replay each leg from its timetable, stop by stop
 - [ ] Optional: expose the tools as an MCP server
 
 ## Data sources
