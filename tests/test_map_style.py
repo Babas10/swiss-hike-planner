@@ -105,15 +105,18 @@ def test_tune_loads_the_heavy_rock_layers_only_when_zoomed_in():
     assert hachure["minzoom"] == map_style.DETAIL_ZOOM
 
 
-def test_buildings_become_chalets_under_the_names():
+def test_chalets_fill_only_built_up_areas_and_churches_stay_under_the_names():
     base = full_style()
-    base["layers"].insert(0, {"id": "contour_line_pt", "type": "symbol"})
-    ids = [layer["id"] for layer in map_style.tune(base)["layers"]]
-    assert (
-        ids.index("building_chalets")
-        < ids.index("contour_line_pt")
-        < ids.index("place_town_village")
-    )
+    base["layers"][1:1] = [
+        {"id": "landuse", "type": "fill"},
+        {"id": "contour_line_pt", "type": "symbol"},
+    ]
+    tuned = map_style.tune(base)["layers"]
+    ids = [layer["id"] for layer in tuned]
+    assert ids[ids.index("landuse") + 1] == "village_chalets"
+    houses = next(layer for layer in tuned if layer["id"] == "village_chalets")
+    assert houses["filter"] == ["==", ["get", "class"], "residential"]
+    assert ids.index("churches") < ids.index("contour_line_pt") < ids.index("place_town_village")
 
 
 def test_winter_puts_snow_on_every_icon():

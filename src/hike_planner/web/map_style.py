@@ -86,7 +86,7 @@ SWITZERLAND = [5.9, 45.8, 10.5, 47.9]  # with Liechtenstein: swisstopo's images 
 
 # Chalets instead of dots: a cluster of chalets for villages from zoom 10, a single one for
 # hamlets and farms from 11, a church among chalets for towns. The names move right to make
-# room, and an icon shows only with its name. From zoom 14 each building is drawn instead.
+# room, and an icon shows only with its name. From zoom 14 the built-up areas are drawn instead.
 VILLAGES_ZOOM = 10
 HAMLETS_ZOOM = 11
 BUILDINGS_ZOOM = 14
@@ -100,34 +100,38 @@ NAME_BESIDE_VILLAGE = [
     ["literal", [1.3, 0.2]],
 ]
 
-# One chalet per building from zoom 14, a church for places of worship. Tanks, greenhouses,
-# towers and the like stay out; MapLibre leaves out chalets that would overlap, so dense
-# areas thin out by themselves. Drawn under the names, which win any overlap.
-NOT_HOUSES = [
-    "storage_tank",
-    "greenhouse",
-    "construction",
-    "tower",
-    "chimney",
-    "underground",
-    "roof",
-    "covered_bridge",
-]
-BUILDINGS = {
-    "id": "building_chalets",
+# Close up, built-up areas (swisstopo's residential land) fill with a pattern of chalets,
+# like the forests with firs: villages show where they really are, and lone barns on the
+# mountain stay out. Churches and chapels keep their own icon, as landmarks.
+HOUSES = {
+    "id": "village_chalets",
+    "type": "fill",
+    "source": "base_v1.0.0",
+    "source-layer": "landuse",
+    "minzoom": BUILDINGS_ZOOM - 1,
+    "filter": ["==", ["get", "class"], "residential"],
+    "paint": {
+        "fill-pattern": "hikerli-houses",
+        "fill-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            BUILDINGS_ZOOM - 1,
+            0,
+            BUILDINGS_ZOOM,
+            0.9,
+        ],
+    },
+}
+CHURCHES = {
+    "id": "churches",
     "type": "symbol",
     "source": "base_v1.0.0",
     "source-layer": "building",
     "minzoom": BUILDINGS_ZOOM,
-    "filter": ["!", ["in", ["get", "class"], ["literal", NOT_HOUSES]]],
+    "filter": ["==", ["get", "class"], "place_of_worship"],
     "layout": {
-        "icon-image": [
-            "match",
-            ["get", "class"],
-            "place_of_worship",
-            "hikerli-church",
-            "hikerli-chalet",
-        ],
+        "icon-image": "hikerli-church",
         "icon-size": ["interpolate", ["linear"], ["zoom"], 14, 0.6, 16, 1.05],
         "icon-padding": 0,
     },
@@ -224,11 +228,13 @@ def tune(style: dict) -> dict:
                 "",
             ]
             _chalets(layer, HAMLETS_ZOOM, hamlet, NAME_BESIDE_CHALET)
-        if layer["type"] == "symbol" and BUILDINGS not in layers:
-            layers.append(BUILDINGS)  # under every name and label
+        if layer["type"] == "symbol" and CHURCHES not in layers:
+            layers.append(CHURCHES)  # under every name and label
         layers.append(layer)
         if layer["id"] == "landcover":
             layers.append(FIRS)
+        if layer["id"] == "landuse":
+            layers.append(HOUSES)
     relief = {
         "type": "raster",
         "tiles": [RELIEF_TILES],
@@ -245,7 +251,7 @@ def tune(style: dict) -> dict:
 
 def _chalets(layer: dict, zoom: int, icon: list, beside: list) -> None:
     """Between `zoom` and BUILDINGS_ZOOM, draw `icon` instead of swisstopo's dot, with the
-    name `beside` it; from BUILDINGS_ZOOM on, the buildings are drawn and the name alone."""
+    name `beside` it; from BUILDINGS_ZOOM on, the built-up areas are drawn and the name alone."""
     layout, paint = layer["layout"], layer["paint"]
     dots = layout["icon-image"]  # ["step", ["zoom"], default, stop, value, ...]
     kept = [x for stop, value in zip(dots[3::2], dots[4::2]) if stop < zoom for x in (stop, value)]
