@@ -12,7 +12,10 @@ GET  /api/routes/{id}    track, elevation profile, weather (no model involved)
 GET  /api/routes/{id}/gpx  the track as a GPX file
 GET  /api/trip           connections there and back (no model involved)
 GET  /healthz            liveness for the cluster
-GET  /api/quota          questions this visitor has left today (see limits.py)
+GET  /api/quota          questions this visitor has left today (see limits.py), and who is signed in
+GET  /auth/login         to Keycloak's sign-in (?register=1: its sign-up), see auth.py
+GET  /auth/callback      back from Keycloak: sets the session cookie
+GET  /auth/logout        signs out here and at Keycloak
 POST /api/feedback       a visitor's 👍 / 👎 on an answer, recorded as a Langfuse score
 """
 
@@ -32,12 +35,18 @@ from typing import Annotated, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, JSONResponse, Response, StreamingResponse
+from fastapi.responses import (
+    FileResponse,
+    JSONResponse,
+    RedirectResponse,
+    Response,
+    StreamingResponse,
+)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from hike_planner import agent, tracing
-from hike_planner.web import limits, views
+from hike_planner.web import auth, limits, views
 
 STATIC = Path(__file__).parent / "static"
 log = logging.getLogger(__name__)
@@ -48,6 +57,7 @@ if not log.handlers:  # uvicorn configures only its own loggers; print ours too
     log.setLevel(logging.INFO)
 
 app = FastAPI(title="Swiss hike planner")
+limits.SIGN_IN = auth.ENABLED
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
 # The page offers no model choice: every question goes to this model.
@@ -98,15 +108,26 @@ def healthz() -> dict:
 VISITOR_COOKIE = "hikerli_visitor"
 
 
+def _account(request: Request) -> auth.Account | None:
+    return auth.account_from(request.cookies.get(auth.SESSION_COOKIE))
+
+
 def _visitor(request: Request) -> str | None:
-    """A browser's anonymous id, from its visitor cookie (None if it has none yet).
+    """Whom the questions count for: the signed-in account, else the browser's anonymous
+    id from its visitor cookie (None if it has none yet).
 
     Not the IP address: behind the cluster's load balancer every visitor arrives from
-    the same address. Clearing cookies resets a visitor's questions; the daily budget
-    still caps the spend.
+    the same address. Clearing cookies gives a new anonymous visitor; with sign-in on,
+    all anonymous visitors share a small daily pool, and the daily budget caps the spend.
     """
+    if account := _account(request):
+        return limits.account_id(account.id)
     token = request.cookies.get(VISITOR_COOKIE, "")
     return limits.visitor_id(token) if 16 <= len(token) <= 64 else None
+
+
+def _secure(request: Request) -> bool:
+    return request.url.scheme == "https" or auth.PUBLIC_URL.startswith("https")
 
 
 @app.get("/api/quota")
@@ -116,8 +137,15 @@ async def quota(request: Request) -> JSONResponse:
         token = secrets.token_urlsafe(24)
         visitor = limits.visitor_id(token)
     left = await run_in_threadpool(limits.quota, visitor)
+    account = _account(request)
     response = JSONResponse(
-        {"left": left.left, "per_day": limits.QUESTIONS_PER_DAY if limits.ENABLED else None}
+        {
+            "left": left.left,
+            "per_day": limits.QUESTIONS_PER_DAY if limits.ENABLED else None,
+            "sign_in": left.sign_in,  # the next question needs an account
+            "accounts": auth.ENABLED,  # the page offers sign-in at all
+            "account": {"name": account.name} if account else None,
+        }
     )
     if token:
         response.set_cookie(
@@ -126,8 +154,86 @@ async def quota(request: Request) -> JSONResponse:
             max_age=400 * 24 * 3600,
             httponly=True,
             samesite="strict",
-            secure=request.url.scheme == "https",
+            secure=_secure(request),
         )
+    return response
+
+
+@app.get("/auth/login")
+async def login(
+    request: Request, next: str = "/", register: bool = False, lang: str = "en"
+) -> Response:
+    if not auth.ENABLED:
+        raise HTTPException(404, "Sign-in is not set up.")
+    if auth.PUBLIC_URL and str(request.base_url).rstrip("/") != auth.PUBLIC_URL:
+        # From www. or another name: start on the public one, where Keycloak sends people
+        # back, or the login cookie would not be there for the callback.
+        return RedirectResponse(f"{auth.PUBLIC_URL}{request.url.path}?{request.url.query}", 303)
+    url, cookie = await run_in_threadpool(
+        auth.login_redirect, str(request.base_url), next, register=register, lang=lang
+    )
+    response = RedirectResponse(url, status_code=303)
+    response.set_cookie(
+        auth.LOGIN_COOKIE,
+        cookie,
+        max_age=auth.LOGIN_MINUTES * 60,
+        httponly=True,
+        samesite="lax",  # sent when Keycloak sends the browser back
+        secure=_secure(request),
+        path="/auth",
+    )
+    return response
+
+
+@app.get("/auth/callback")
+async def callback(request: Request, code: str = "", state: str = "") -> Response:
+    if not auth.ENABLED:
+        raise HTTPException(404, "Sign-in is not set up.")
+    try:
+        account, next_path, id_token = await run_in_threadpool(
+            auth.finish_login,
+            str(request.base_url),
+            code,
+            state,
+            request.cookies.get(auth.LOGIN_COOKIE),
+        )
+    except auth.SignInFailed as exc:
+        log.warning("sign-in failed: %s", exc)
+        return RedirectResponse("/?signin=failed", status_code=303)
+    response = RedirectResponse(next_path, status_code=303)
+    response.delete_cookie(auth.LOGIN_COOKIE, path="/auth")
+    if id_token and len(id_token) < 3500:  # cookies stay under the browsers' 4 KB
+        response.set_cookie(
+            auth.ID_TOKEN_COOKIE,
+            id_token,
+            max_age=auth.SESSION_DAYS * 86400,
+            httponly=True,
+            samesite="lax",
+            secure=_secure(request),
+            path="/auth",
+        )
+    response.set_cookie(
+        auth.SESSION_COOKIE,
+        auth.session_cookie(account),
+        max_age=auth.SESSION_DAYS * 86400,
+        httponly=True,
+        samesite="lax",
+        secure=_secure(request),
+    )
+    return response
+
+
+@app.get("/auth/logout")
+async def logout(request: Request) -> Response:
+    id_token = request.cookies.get(auth.ID_TOKEN_COOKIE)
+    url = (
+        await run_in_threadpool(auth.logout_url, str(request.base_url), id_token)
+        if auth.ENABLED
+        else "/"
+    )
+    response = RedirectResponse(url, status_code=303)
+    response.delete_cookie(auth.SESSION_COOKIE)
+    response.delete_cookie(auth.ID_TOKEN_COOKIE, path="/auth")
     return response
 
 
@@ -138,6 +244,8 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
         raise HTTPException(400, "Please reload the page and ask again.")
     try:
         left = await run_in_threadpool(limits.take, visitor)
+    except limits.SignInRequired as exc:
+        raise HTTPException(401, str(exc)) from exc
     except limits.LimitReached as exc:
         raise HTTPException(429, str(exc)) from exc
     loop = asyncio.get_running_loop()
@@ -154,7 +262,7 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
         # The agent and its tools are synchronous, so they run in a thread and
         # report progress back to the event loop through the queue.
         try:
-            # The visitor id is an anonymous hash of the cookie, never an IP or a name.
+            # The visitor id is a keyed hash of the cookie or the account, never a name.
             with tracing.attributes(user_id=visitor[:12], tags=["web"]):
                 run = agent.plan(
                     request.question,
