@@ -31,7 +31,7 @@ def test_the_served_styles_are_tuned():
 
 
 def places():
-    """swisstopo's two place layers, as they come: dots that grow with the zoom."""
+    """swisstopo's three place layers, as they come: dots that grow with the zoom."""
     dots = ["step", ["zoom"], "circle_4", 6, "circle_6", 10, "circle_8", 12, "circle_10"]
     return [
         {
@@ -40,7 +40,7 @@ def places():
             "layout": {"icon-image": list(dots), "text-offset": ["literal", [0.3, 0.2]]},
             "paint": {"text-opacity": 1, "icon-opacity": 0},
         }
-        for name in ("place_town_village", "place_other")
+        for name in ("place_city", "place_town_village", "place_other")
     ]
 
 
@@ -52,25 +52,46 @@ def full_style():
     return base
 
 
-def test_villages_become_chalets_when_zoomed_in():
+def icon_at(layer, zoom, place_class):
+    """The icon a place of `place_class` gets at `zoom`, read from the step and match."""
+    step = layer["layout"]["icon-image"]
+    value = ([step[2]] + [v for stop, v in zip(step[3::2], step[4::2]) if stop <= zoom])[-1]
+    if isinstance(value, list) and value[0] == "match":
+        pairs = list(zip(value[2:-1:2], value[3:-1:2]))
+        return next(
+            (v for k, v in pairs if place_class in ([k] if isinstance(k, str) else k)), value[-1]
+        )
+    return value
+
+
+def test_cities_towns_and_villages_become_chalets_from_their_own_zoom():
     tuned = {layer["id"]: layer for layer in map_style.tune(full_style())["layers"]}
-    village = tuned["place_town_village"]
-    icons = village["layout"]["icon-image"]
-    assert icons[:7] == [
-        "step",
-        ["zoom"],
-        "circle_4",
-        6,
-        "circle_6",
-        map_style.VILLAGES_ZOOM,
-        icons[6],
-    ]
-    assert "hikerli-village" in json.dumps(icons[6]) and "hikerli-town" in json.dumps(icons[6])
-    assert icons[-2:] == [map_style.BUILDINGS_ZOOM, ""]  # then the buildings take over
-    assert (
-        village["paint"]["icon-opacity"] == village["paint"]["text-opacity"]
-    )  # an icon only with its name
-    assert tuned["place_other"]["layout"]["icon-image"][-4] == map_style.HAMLETS_ZOOM
+    city, town = tuned["place_city"], tuned["place_town_village"]
+    assert icon_at(city, map_style.CITIES_ZOOM - 1, "city") == "circle_4"
+    assert icon_at(city, map_style.CITIES_ZOOM, "city") == "hikerli-town"
+    assert icon_at(town, map_style.TOWNS_ZOOM, "town") == "hikerli-town"
+    assert icon_at(town, map_style.TOWNS_ZOOM, "village") == "circle_6"  # villages wait
+    assert icon_at(town, map_style.VILLAGES_ZOOM, "village") == "hikerli-village"
+    assert icon_at(tuned["place_other"], map_style.HAMLETS_ZOOM, "hamlet") == "hikerli-chalet"
+    for layer in (city, town, tuned["place_other"]):
+        assert icon_at(layer, map_style.BUILDINGS_ZOOM, "town") == ""  # the areas take over
+        assert layer["paint"]["icon-opacity"] == layer["paint"]["text-opacity"]
+    # MapLibre refuses a zoom step nested in another expression.
+    assert json.dumps(town["layout"]["icon-image"]).count('["zoom"]') == 1
+    assert json.dumps(town["layout"]["text-offset"]).count('["zoom"]') == 1
+
+
+def test_names_that_move_around_their_point_keep_a_distance_on_every_side():
+    base = full_style()
+    town = next(layer for layer in base["layers"] if layer["id"] == "place_town_village")
+    town["layout"]["text-radial-offset"] = 0.3
+    tuned = next(
+        layer for layer in map_style.tune(base)["layers"] if layer["id"] == "place_town_village"
+    )
+    radial = tuned["layout"]["text-radial-offset"]
+    assert "text-offset" not in tuned["layout"]
+    assert radial[2] == 0.3 and radial[-2:] == [map_style.BUILDINGS_ZOOM, 0.3]
+    assert str(map_style.NAME_AROUND_TOWN) in json.dumps(radial)
 
 
 def test_forests_get_firs_right_above_swisstopo_green():

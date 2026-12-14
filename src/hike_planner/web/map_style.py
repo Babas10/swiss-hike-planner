@@ -84,21 +84,25 @@ RELIEF = {"id": "relief", "type": "raster", "source": "relief_images"}
 DETAIL_ZOOM = 13
 SWITZERLAND = [5.9, 45.8, 10.5, 47.9]  # with Liechtenstein: swisstopo's images stop here
 
-# Chalets instead of dots: a cluster of chalets for villages from zoom 10, a single one for
-# hamlets and farms from 11, a church among chalets for towns. The names move right to make
-# room, and an icon shows only with its name. From zoom 14 the built-up areas are drawn instead.
+# Chalets instead of dots: a church among chalets for cities from zoom 5 and towns from 7,
+# a cluster of chalets for villages from 10, a single one for hamlets and farms from 11.
+# The names move right to make room, and an icon shows only with its name, so zoomed out
+# only the places whose names fit get one. From zoom 14 the built-up areas are drawn instead.
+CITIES_ZOOM = 5
+TOWNS_ZOOM = 7
 VILLAGES_ZOOM = 10
 HAMLETS_ZOOM = 11
 BUILDINGS_ZOOM = 14
 # Zooms here are MapLibre's: one less than the page's (Leaflet's), whose tiles are half the size.
+NAME_BESIDE_CITY = ["literal", [1.25, 0.15]]
+# Town and village names move around their point to fit (swisstopo's variable anchors), so
+# they keep a distance on every side instead, in ems of the name's size.
+NAME_AROUND_TOWN = 0.85
+NAME_AROUND_VILLAGE = 0.75
 NAME_BESIDE_CHALET = ["literal", [0.9, 0.15]]
-NAME_BESIDE_VILLAGE = [
-    "match",
-    ["get", "class"],
-    "town",
-    ["literal", [1.8, 0.3]],
-    ["literal", [1.3, 0.2]],
-]
+# Cities and towns far out get smaller icons, which grow as you zoom in.
+CITY_ICON_SIZE = ["interpolate", ["linear"], ["zoom"], CITIES_ZOOM, 0.85, 10, 1.25]
+TOWN_ICON_SIZE = ["interpolate", ["linear"], ["zoom"], TOWNS_ZOOM, 0.75, VILLAGES_ZOOM, 1]
 
 # Close up, built-up areas (swisstopo's residential land) fill with a pattern of chalets,
 # like the forests with firs: villages show where they really are, and lone barns on the
@@ -246,18 +250,21 @@ def tune(style: dict) -> dict:
             layer["minzoom"] = max(layer.get("minzoom", 0), DETAIL_ZOOM)
         if layer["id"] in ROAD_LAYERS:
             layer.setdefault("paint", {})["line-opacity"] = ROAD_OPACITY
+        if layer["id"] == "place_city":
+            _chalets(layer, [("city", CITIES_ZOOM, "hikerli-town", NAME_BESIDE_CITY)])
+            layer["layout"]["icon-size"] = CITY_ICON_SIZE
         if layer["id"] == "place_town_village":
-            icon = ["match", ["get", "class"], "town", "hikerli-town", "hikerli-village"]
-            _chalets(layer, VILLAGES_ZOOM, icon, NAME_BESIDE_VILLAGE)
+            _chalets(
+                layer,
+                [
+                    ("town", TOWNS_ZOOM, "hikerli-town", NAME_AROUND_TOWN),
+                    ("village", VILLAGES_ZOOM, "hikerli-village", NAME_AROUND_VILLAGE),
+                ],
+            )
+            layer["layout"]["icon-size"] = TOWN_ICON_SIZE
         if layer["id"] == "place_other":
-            hamlet = [
-                "match",
-                ["get", "class"],
-                ["hamlet", "isolated_dwelling"],
-                "hikerli-chalet",
-                "",
-            ]
-            _chalets(layer, HAMLETS_ZOOM, hamlet, NAME_BESIDE_CHALET)
+            hamlets = ["hamlet", "isolated_dwelling"]
+            _chalets(layer, [(hamlets, HAMLETS_ZOOM, "hikerli-chalet", NAME_BESIDE_CHALET)])
         if layer["type"] == "symbol" and CHURCHES not in layers:
             layers.append(CHURCHES)  # under every name and label
         layers.append(layer)
@@ -279,17 +286,39 @@ def tune(style: dict) -> dict:
     return {**style, "name": "Hikerli summer", "sources": sources, "layers": layers}
 
 
-def _chalets(layer: dict, zoom: int, icon: list, beside: list) -> None:
-    """Between `zoom` and BUILDINGS_ZOOM, draw `icon` instead of swisstopo's dot, with the
-    name `beside` it; from BUILDINGS_ZOOM on, the built-up areas are drawn and the name alone."""
+def _chalets(layer: dict, stages: list[tuple[str | list[str], int, str, object]]) -> None:
+    """Draw chalets instead of swisstopo's dots: each stage is (place classes, from zoom,
+    icon, name offset beside it). Other classes, and every class before its zoom, keep
+    their dot and offset. The offset is the layer's own kind: an [x, y] shift, or a distance
+    all round for names that move around their point. From BUILDINGS_ZOOM on, the built-up
+    areas are drawn and the name alone."""
     layout, paint = layer["layout"], layer["paint"]
     dots = layout["icon-image"]  # ["step", ["zoom"], default, stop, value, ...]
-    kept = [x for stop, value in zip(dots[3::2], dots[4::2]) if stop < zoom for x in (stop, value)]
-    layout["icon-image"] = [*dots[:3], *kept, zoom, icon, BUILDINGS_ZOOM, ""]
-    offset = layout.get("text-offset", ["literal", [0, 0]])
-    if layer["id"] == "place_other":  # its other places (areas, localities) have no icon
-        beside = ["match", ["get", "class"], ["hamlet", "isolated_dwelling"], beside, offset]
-    layout["text-offset"] = ["step", ["zoom"], offset, zoom, beside, BUILDINGS_ZOOM, offset]
+    key = "text-radial-offset" if "text-radial-offset" in layout else "text-offset"
+    offset = layout.get(key, ["literal", [0, 0]])
+    dot_stops = list(zip(dots[3::2], dots[4::2]))
+
+    def dot_at(zoom: float):
+        return ([dots[2]] + [value for stop, value in dot_stops if stop <= zoom])[-1]
+
+    def at(zoom: float, pick: int, other) -> object:
+        # Expressions may not nest zoom steps: each zoom gets one flat match on the class.
+        active = [stage for stage in stages if stage[1] <= zoom]
+        if not active:
+            return other
+        branches = [x for stage in active for x in (stage[0], stage[pick])]
+        return ["match", ["get", "class"], *branches, other]
+
+    stops = sorted({stop for stop, _ in dot_stops} | {stage[1] for stage in stages})
+    stops = [stop for stop in stops if stop < BUILDINGS_ZOOM]
+    icons, offsets = ["step", ["zoom"], dots[2]], ["step", ["zoom"], offset]
+    for stop in stops:
+        icons += [stop, at(stop, 2, dot_at(stop))]
+        offsets += [stop, at(stop, 3, offset)]
+    layout["icon-image"] = [*icons, BUILDINGS_ZOOM, ""]
+    layout[key] = [*offsets, BUILDINGS_ZOOM, offset]
+    if key == "text-radial-offset":
+        layout.pop("text-offset", None)  # ignored next to a radial offset
     paint["icon-opacity"] = paint["text-opacity"]
 
 
