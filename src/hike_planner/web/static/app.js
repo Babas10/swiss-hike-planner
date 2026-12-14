@@ -944,7 +944,66 @@ function drawTrip(c, back, data) {
       .bindTooltip(esc(t(text, { d: duration(stop.walk_min) })), { sticky: true }));
   }
   stopMarkers([{ c, back }], data);
+  animateTrip(c);
   if (c) showMapHint();
+}
+
+// A point that rides the connection on the map, on the timetable's clock sped up: steady
+// along each leg from its departure to its arrival, waiting at a change for as long as the
+// change takes. Loops until another trip is drawn. None for people who prefer less motion.
+let tripRun = 0;
+function animateTrip(c) {
+  const run = ++tripRun;
+  if (!c || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const time = (s) => (s ? Date.parse(s) : NaN);
+  const legs = c.legs.filter((l) => l.path.length >= 2).map((l) => {
+    const pts = l.path.map((p) => L.latLng(p));
+    const cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + pts[i].distanceTo(pts[i - 1]));
+    return { pts, cum, kind: mode(l.line), dep: time(l.departure), arr: time(l.arrival) };
+  });
+  // A walk between stops may come without times: it fills the gap between its neighbours.
+  legs.forEach((l, i) => {
+    if (Number.isNaN(l.dep)) l.dep = legs[i - 1]?.arr ?? legs[i + 1]?.dep;
+    if (Number.isNaN(l.arr)) l.arr = legs[i + 1]?.dep ?? l.dep;
+  });
+  const timed = legs.filter((l) => Number.isFinite(l.dep) && Number.isFinite(l.arr) && l.arr >= l.dep);
+  if (!timed.length) return;
+  const start = timed[0].dep, end = timed.at(-1).arr;
+  const minutes = Math.max(1, (end - start) / 60000);
+  const playMs = Math.min(20000, Math.max(8000, minutes * 150)), pauseMs = 1500;
+
+  const dot = L.circleMarker(timed[0].pts[0], {
+    radius: 7, weight: 3, color: "#fff", fillColor: COLORS[timed[0].kind], fillOpacity: 1,
+    interactive: false,
+  });
+  tripLayer.addLayer(dot);
+  const at = (leg, f) => {
+    const d = f * leg.cum.at(-1);
+    let i = 1;
+    while (i < leg.cum.length - 1 && leg.cum[i] < d) i++;
+    const span = leg.cum[i] - leg.cum[i - 1] || 1;
+    const k = (d - leg.cum[i - 1]) / span, a = leg.pts[i - 1], b = leg.pts[i];
+    return L.latLng(a.lat + (b.lat - a.lat) * k, a.lng + (b.lng - a.lng) * k);
+  };
+  let t0 = null;
+  const frame = (now) => {
+    if (run !== tripRun || !tripLayer.hasLayer(dot)) return;
+    t0 ??= now;
+    const clock = start + (Math.min(now - t0, playMs) / playMs) * (end - start);
+    // The leg under way, or the one just finished while waiting for the next.
+    let leg = timed[0], f = 0;
+    for (const l of timed) {
+      if (clock < l.dep) break;
+      leg = l;
+      f = l.arr > l.dep ? Math.min(1, (clock - l.dep) / (l.arr - l.dep)) : 1;
+    }
+    dot.setLatLng(at(leg, f));
+    dot.setStyle({ fillColor: COLORS[leg.kind] });
+    if (now - t0 >= playMs + pauseMs) t0 = now;  // round again
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
 }
 
 // Arrows show the direction; walks between stops are dotted.
