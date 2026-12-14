@@ -113,7 +113,10 @@ def test_chalets_fill_only_built_up_areas_and_churches_stay_under_the_names():
     ]
     tuned = map_style.tune(base)["layers"]
     ids = [layer["id"] for layer in tuned]
-    assert ids[ids.index("landuse") + 1] == "village_chalets"
+    assert ids[ids.index("landuse") + 1 : ids.index("landuse") + 3] == [
+        "village_area",
+        "village_chalets",
+    ]
     houses = next(layer for layer in tuned if layer["id"] == "village_chalets")
     assert houses["filter"] == ["==", ["get", "class"], "residential"]
     assert ids.index("churches") < ids.index("contour_line_pt") < ids.index("place_town_village")

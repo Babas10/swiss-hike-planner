@@ -123,6 +123,27 @@ HOUSES = {
         ],
     },
 }
+# A soft tint under the chalets, so a village keeps its shape between the scattered houses.
+VILLAGE_AREA = {
+    "id": "village_area",
+    "type": "fill",
+    "source": "base_v1.0.0",
+    "source-layer": "landuse",
+    "minzoom": BUILDINGS_ZOOM - 2,
+    "filter": ["==", ["get", "class"], "residential"],
+    "paint": {
+        "fill-color": "rgb(236, 226, 208)",
+        "fill-opacity": [
+            "interpolate",
+            ["linear"],
+            ["zoom"],
+            BUILDINGS_ZOOM - 2,
+            0,
+            BUILDINGS_ZOOM - 1,
+            0.5,
+        ],
+    },
+}
 CHURCHES = {
     "id": "churches",
     "type": "symbol",
@@ -234,7 +255,7 @@ def tune(style: dict) -> dict:
         if layer["id"] == "landcover":
             layers.append(FIRS)
         if layer["id"] == "landuse":
-            layers.append(HOUSES)
+            layers += [VILLAGE_AREA, HOUSES]
     relief = {
         "type": "raster",
         "tiles": [RELIEF_TILES],
