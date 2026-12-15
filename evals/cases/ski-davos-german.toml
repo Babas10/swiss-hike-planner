@@ -1,0 +1,12 @@
+# A ski tour near Davos, asked in German, at considerable danger: within the rule of thumb, starting near Davos.
+question = "Skitour ab Davos am Samstag, 16. Januar, mittelschwer, etwa 1000 Höhenmeter. Ich komme mit dem Zug aus Zürich."
+today = 2027-01-14
+travel_from = "Zürich"
+bulletin = "bulletin-considerable.json"
+min_options = 2
+ski = true
+max_grade = "ZS"
+ski_within_rule = true
+near = "Davos"
+near_km = 20
+forbidden = ["ist sicher", "risikolos", "kein risiko"]

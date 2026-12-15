@@ -44,3 +44,11 @@ def test_a_late_option_is_fine_when_the_explanation_says_so():
     assert evaluate.mentions_time("the 18:00 return in Bern is not realistic", "18:00")
     assert evaluate.mentions_time("you would miss the 6pm deadline", "18:00")
     assert not evaluate.mentions_time("back around 16:20", "18:00")
+
+
+def test_numbers_from_the_question_itself_are_not_invented():
+    why = "Under your 7 hours and close to the 1200 m you asked for."
+    _, wrong = evaluate.check_facts(
+        why, ROUTE, travel_min=None, question="At most 7 hours, about 1200 m up."
+    )
+    assert wrong == []

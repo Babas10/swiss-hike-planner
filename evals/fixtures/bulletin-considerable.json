@@ -1,0 +1,89 @@
+{
+ "type": "FeatureCollection",
+ "note": "A made-up bulletin for the evaluation: considerable (3) on shady slopes above 2000 m, valid Saturday 16 January 2027.",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       5.9,
+       45.8
+      ],
+      [
+       10.5,
+       45.8
+      ],
+      [
+       10.5,
+       47.9
+      ],
+      [
+       5.9,
+       47.9
+      ],
+      [
+       5.9,
+       45.8
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "regions": [
+     {
+      "regionID": "CH-TEST",
+      "name": "All of Switzerland (test bulletin)"
+     }
+    ],
+    "validTime": {
+     "startTime": "2027-01-15T16:00:00Z",
+     "endTime": "2027-01-16T16:00:00Z"
+    },
+    "dangerRatings": [
+     {
+      "mainValue": "considerable",
+      "validTimePeriod": "all_day",
+      "customData": {
+       "CH": {
+        "subdivision": "neutral"
+       }
+      }
+     }
+    ],
+    "avalancheProblems": [
+     {
+      "problemType": "wind_slab",
+      "dangerRatingValue": "considerable",
+      "validTimePeriod": "all_day",
+      "aspects": [
+       "NW",
+       "N",
+       "NE",
+       "E"
+      ],
+      "elevation": {
+       "lowerBound": "2000"
+      }
+     },
+     {
+      "problemType": "persistent_weak_layers",
+      "dangerRatingValue": "considerable",
+      "validTimePeriod": "all_day",
+      "aspects": [
+       "NW",
+       "N",
+       "NE",
+       "E"
+      ],
+      "elevation": {
+       "lowerBound": "2000"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

@@ -1,0 +1,70 @@
+{
+ "type": "FeatureCollection",
+ "note": "A made-up bulletin for the evaluation: high (4) on all slopes above 1600 m, valid Saturday 16 January 2027.",
+ "features": [
+  {
+   "type": "Feature",
+   "geometry": {
+    "type": "Polygon",
+    "coordinates": [
+     [
+      [
+       5.9,
+       45.8
+      ],
+      [
+       10.5,
+       45.8
+      ],
+      [
+       10.5,
+       47.9
+      ],
+      [
+       5.9,
+       47.9
+      ],
+      [
+       5.9,
+       45.8
+      ]
+     ]
+    ]
+   },
+   "properties": {
+    "regions": [
+     {
+      "regionID": "CH-TEST",
+      "name": "All of Switzerland (test bulletin)"
+     }
+    ],
+    "validTime": {
+     "startTime": "2027-01-15T16:00:00Z",
+     "endTime": "2027-01-16T16:00:00Z"
+    },
+    "dangerRatings": [
+     {
+      "mainValue": "high",
+      "validTimePeriod": "all_day",
+      "customData": {
+       "CH": {
+        "subdivision": "neutral"
+       }
+      }
+     }
+    ],
+    "avalancheProblems": [
+     {
+      "problemType": "new_snow",
+      "dangerRatingValue": "high",
+      "validTimePeriod": "all_day",
+      "aspects": [],
+      "elevation": {
+       "lowerBound": "1600"
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

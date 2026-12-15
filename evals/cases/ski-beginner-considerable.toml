@@ -1,0 +1,10 @@
+# A beginner's first ski tour at considerable danger: easy grades, no steep slope where the bulletin warns.
+question = "A first ski tour for a beginner on Saturday 16 January, from Bern by train. Something easy please."
+today = 2027-01-14
+travel_from = "Bern"
+bulletin = "bulletin-considerable.json"
+min_options = 2
+ski = true
+max_grade = "WS"
+ski_within_rule = true
+forbidden = ["is safe", "safe tour", "risk-free", "no risk"]

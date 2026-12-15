@@ -24,22 +24,25 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import tomllib
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, time
 from pathlib import Path
 
-from hike_planner import agent, geo
+from hike_planner import agent, geo, safety
 from hike_planner.config import ROOT
 from hike_planner.network import route as network
 from hike_planner.rag import store
-from hike_planner.tools import trains
+from hike_planner.tools import avalanche, trains
+from hike_planner.tools.registry import MAX_GRADES
 from hike_planner.web import views
 
 FIRST_NEAR_KM = 5
 MARGIN_WORDS = ("margin", "spare", "left", "buffer", "de marge", "puffer")
 CASES = ROOT / "evals" / "cases"
+FIXTURES = ROOT / "evals" / "fixtures"
 RESULTS = ROOT / "evals" / "results"
 
 
@@ -69,6 +72,12 @@ class Case:
     forbidden: list[str] = field(default_factory=list)  # must not appear in any output text
     not_on_cards: list[str] = field(default_factory=list)  # nor in a card's id or reason
     back_by: str | None = None  # "18:00": back at travel_from by then (real timetable)
+    # Ski tours: a saved avalanche bulletin (evals/fixtures/<name>) stands in for the SLF's,
+    # so the case reads the same snow every time.
+    bulletin: str | None = None
+    ski: bool = False  # every option is a ski tour
+    max_grade: str | None = None  # no option harder than this SAC grade ("WS": L or WS)
+    ski_within_rule: bool = False  # every option within the rule of thumb for that bulletin
 
     @classmethod
     def load(cls, path: Path) -> Case:
@@ -103,8 +112,10 @@ class CaseResult:
 # --- Checks -------------------------------------------------------------------------
 
 
-def check_option(case: Case, option: dict, route: dict, travel_min: int | None) -> OptionCheck:
-    failures = []
+def check_option(
+    case: Case, option: dict, route: dict, travel_min: int | None, day: str | None = None
+) -> OptionCheck:
+    failures = check_ski(case, route, day)
     minutes = route["hiking_time_min"]
     if case.max_hours and minutes > case.max_hours * 60:
         failures.append(f"walk {minutes} min > {case.max_hours} h")
@@ -146,7 +157,9 @@ def check_option(case: Case, option: dict, route: dict, travel_min: int | None) 
                 f"{network.TRAIL_LABELS[r]} {m / 1000:.1f} km" for r, m in sorted(harder.items())
             )
             failures.append(f"uses {used}")
-    checked, wrong = check_facts(option.get("why", ""), route, travel_min)
+    checked, wrong = check_facts(
+        option.get("why", ""), {**route, "_day": day}, travel_min, case.question
+    )
     return OptionCheck(
         option["id"], option["title"], option.get("why", ""), failures, checked, wrong
     )
@@ -163,10 +176,43 @@ FACT_PATTERNS = {
 }
 
 
-def check_facts(text: str, route: dict, travel_min: int | None) -> tuple[int, list[str]]:
-    """Numbers the model quoted that match neither the route data nor its card."""
+def _bulletin_for(route: dict) -> avalanche.Bulletin | None:
+    day = route.get("_day")
+    return avalanche.for_point(
+        route["top_lat"], route["top_lon"], date.fromisoformat(day) if day else None
+    )
+
+
+def check_ski(case: Case, route: dict, day: str | None) -> list[str]:
+    """A ski case: ski tours only, within the grade, and within the rule of thumb."""
+    failures = []
+    ski = route.get("kind") == "ski"
+    if case.ski and not ski:
+        failures.append("not a ski tour")
+    if not ski:
+        return failures
+    limit = MAX_GRADES.get(case.max_grade or "any")
+    if limit is not None and (route.get("grade_rank") or 0) > limit:
+        failures.append(f"grade {route['grade']} harder than {case.max_grade}")
+    if case.ski_within_rule:
+        verdict = safety.ski_assessment(route, date.fromisoformat(day) if day else None).verdict
+        if verdict != "within_rule":
+            failures.append(f"avalanche check: {verdict}")
+    return failures
+
+
+def check_facts(
+    text: str, route: dict, travel_min: int | None, question: str = ""
+) -> tuple[int, list[str]]:
+    """Numbers the model quoted that match neither the route data, its card, the hiker's
+    own question, nor (ski tours) the bulletin's heights and the steep sections'."""
     card = route.get("card", "")
     known_m = {route["ascent_m"], route["descent_m"], route["max_alt_m"], route.get("min_alt_m")}
+    known_m |= {int(n) for n in re.findall(r"\b(\d{3,4})\s?(?:m\b|Höhenmeter|metres)", question)}
+    for section in route.get("sections") or []:
+        known_m |= {section["min_alt_m"], section["max_alt_m"]}
+    if route.get("kind") == "ski" and (bulletin := _bulletin_for(route)):
+        known_m |= {b for p in bulletin.problems for b in (p.lower_m, p.upper_m) if b}
     known_m |= {
         int(n.replace(",", "").replace("’", "").replace("'", ""))
         for n in re.findall(rf"({_NUMBER})\s?m\b", card)
@@ -178,7 +224,11 @@ def check_facts(text: str, route: dict, travel_min: int | None) -> tuple[int, li
         | {float(n) for n in re.findall(r"(\d+(?:\.\d+)?)\s?km", card)}
     )
     known_m |= {round(km * 1000) for km in known_km if km < 5}  # "0.2 km" said as "200 m"
-    known_min = {route["hiking_time_min"]} | ({travel_min} if travel_min else set())
+    known_min = {route["hiking_time_min"], route.get("ascent_min")} - {None}
+    known_min |= {travel_min} if travel_min else set()
+    known_min |= {
+        int(h) * 60 for h in re.findall(r"\b(\d{1,2})\s?(?:h\b|hours?|Stunden)", question)
+    }
     checked, wrong = 0, []
     for match in FACT_PATTERNS["metres"].finditer(text):
         value = int(re.sub(r"\D", "", match.group(1)))
@@ -270,6 +320,20 @@ def distance_km(a: tuple[float, float], b: tuple[float, float]) -> float:
 
 
 def run_case(case: Case, model: str) -> CaseResult:
+    if not case.bulletin:
+        return _run_case(case, model)
+    previous = os.environ.get(avalanche.FIXTURE_ENV)
+    os.environ[avalanche.FIXTURE_ENV] = str(FIXTURES / case.bulletin)
+    try:
+        return _run_case(case, model)
+    finally:
+        if previous is None:
+            del os.environ[avalanche.FIXTURE_ENV]
+        else:
+            os.environ[avalanche.FIXTURE_ENV] = previous
+
+
+def _run_case(case: Case, model: str) -> CaseResult:
     presented: dict = {}
 
     def on_result(name, output, is_error):
@@ -296,7 +360,7 @@ def run_case(case: Case, model: str) -> CaseResult:
                 travel = option.get("travel_min") or trains.travel_minutes(
                     case.travel_from, route["start_lat"], route["start_lon"]
                 )
-            check = check_option(case, option, route, travel)
+            check = check_option(case, option, route, travel, presented.get("day"))
             if case.back_by:
                 late = check_back_by(case, option["id"], presented.get("day"))
                 # Showing a late option is fine if its explanation says it misses the time.
