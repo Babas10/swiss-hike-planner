@@ -479,6 +479,9 @@ function renderCards() {
     if (route.custom) li.querySelector(".card-title").insertAdjacentHTML("beforeend", ` <span class="tag" title="${t("Built on the marked trail network, not a signposted route")}">${t("Trail network")}</span>`);
     li.querySelector(".stats").innerHTML = statsHtml(route);
     li.querySelector(".why").textContent = route.why || "";
+    // Mountain safety from the code, shown whatever the model wrote (alpine trail, winter snow).
+    li.querySelector(".why").insertAdjacentHTML("afterend", (route.alerts || []).map((a) =>
+      `<p class="alert card-alert ${a.level === "warn" ? "warn" : "info"}">${esc(alertText(a))}</p>`).join(""));
     li.querySelector(".card-head").addEventListener("click", () => selectRoute(route.id));
     $("cards").appendChild(li);
 
@@ -662,6 +665,8 @@ const ALERT_TEXTS = {
   fresh_snow: "Fresh snow possible above about {m} m.",
   gusts: "Strong gusts up to {kmh} km/h: take care on ridges and exposed sections.",
   wet: "Wet day: about {mm} mm of rain or snow expected.",
+  alpine: "About {km} km of blue-white alpine trail: for experienced hikers only, with scrambling, exposed passages or glaciers possible.",
+  season_snow: "This route reaches {top} m, where snow is likely at this time of year. Check that the trail is open before you go.",
 };
 function alertText(a) {
   return ALERT_TEXTS[a.kind] ? t(ALERT_TEXTS[a.kind], { ...a, top: a.top_m }) : a.text;

@@ -15,6 +15,7 @@ from xml.sax.saxutils import escape
 from hike_planner import geo
 from hike_planner.network import access, rail
 from hike_planner.rag import geoadmin, store
+from hike_planner.safety import season_alerts, trail_alerts
 from hike_planner.tools import closures, trains, weather
 from hike_planner.tools.registry import highlights, route_summary
 
@@ -50,7 +51,7 @@ def route_detail(route_id: str, day: date | None = None, lang: str = "en") -> di
         "forecast": None,
         "forecast_note": None,
         "closures": closures.along([(p[2], p[3]) for p in profile], lang),
-        "alerts": [],
+        "alerts": trail_alerts(route),
     }
     if day is not None:
         try:
@@ -58,9 +59,12 @@ def route_detail(route_id: str, day: date | None = None, lang: str = "en") -> di
                 route["start_lat"], route["start_lon"], day, elevation_m=route["max_alt_m"]
             )
             detail["forecast"] = asdict(forecast) | {"summary": forecast.summary()}
-            detail["alerts"] = weather_alerts(forecast, route["max_alt_m"])
+            detail["alerts"] += weather_alerts(forecast, route["max_alt_m"])
         except weather.ForecastUnavailable as exc:
             detail["forecast_note"] = str(exc)
+            detail["alerts"] += season_alerts(route, day)
+    else:
+        detail["alerts"] += season_alerts(route, None)
     return detail
 
 

@@ -146,6 +146,8 @@ const TEXTS = {
     "Fresh snow possible above about {m} m.": "Neuschnee möglich oberhalb von etwa {m} m.",
     "Strong gusts up to {kmh} km/h: take care on ridges and exposed sections.": "Starke Böen bis {kmh} km/h: Vorsicht auf Graten und an exponierten Stellen.",
     "Wet day: about {mm} mm of rain or snow expected.": "Nasser Tag: etwa {mm} mm Regen oder Schnee erwartet.",
+    "About {km} km of blue-white alpine trail: for experienced hikers only, with scrambling, exposed passages or glaciers possible.": "Etwa {km} km weiss-blau-weisser Alpinwanderweg: nur für Erfahrene, mit Kletterstellen, ausgesetzten Passagen oder Gletschern.",
+    "This route reaches {top} m, where snow is likely at this time of year. Check that the trail is open before you go.": "Diese Route erreicht {top} m, wo um diese Jahreszeit wahrscheinlich Schnee liegt. Prüfen Sie vor dem Aufbruch, ob der Weg offen ist.",
     // weather
     "Forecast for {m} m.": "Prognose für {m} m.",
     "Sunrise {a}, sunset {b}.": "Sonnenaufgang {a}, Sonnenuntergang {b}.",
@@ -347,6 +349,8 @@ const TEXTS = {
     "Fresh snow possible above about {m} m.": "Neige fraîche possible au-dessus d'environ {m} m.",
     "Strong gusts up to {kmh} km/h: take care on ridges and exposed sections.": "Fortes rafales jusqu'à {kmh} km/h : prudence sur les crêtes et les passages exposés.",
     "Wet day: about {mm} mm of rain or snow expected.": "Journée humide : environ {mm} mm de pluie ou de neige attendus.",
+    "About {km} km of blue-white alpine trail: for experienced hikers only, with scrambling, exposed passages or glaciers possible.": "Environ {km} km de chemin alpin blanc-bleu-blanc : réservé aux randonneurs expérimentés, avec passages d’escalade, exposés ou glaciers possibles.",
+    "This route reaches {top} m, where snow is likely at this time of year. Check that the trail is open before you go.": "Cet itinéraire atteint {top} m, où la neige est probable à cette saison. Vérifiez que le chemin est ouvert avant de partir.",
     // weather
     "Forecast for {m} m.": "Prévisions pour {m} m.",
     "Sunrise {a}, sunset {b}.": "Lever du soleil {a}, coucher {b}.",
@@ -548,6 +552,8 @@ const TEXTS = {
     "Fresh snow possible above about {m} m.": "Possibile neve fresca sopra circa {m} m.",
     "Strong gusts up to {kmh} km/h: take care on ridges and exposed sections.": "Forti raffiche fino a {kmh} km/h: attenzione su creste e tratti esposti.",
     "Wet day: about {mm} mm of rain or snow expected.": "Giornata umida: previsti circa {mm} mm di pioggia o neve.",
+    "About {km} km of blue-white alpine trail: for experienced hikers only, with scrambling, exposed passages or glaciers possible.": "Circa {km} km di sentiero alpino bianco-blu-bianco: solo per escursionisti esperti, con tratti di arrampicata, esposti o ghiacciai.",
+    "This route reaches {top} m, where snow is likely at this time of year. Check that the trail is open before you go.": "Questo percorso raggiunge {top} m, dove in questa stagione è probabile la neve. Verificate che il sentiero sia aperto prima di partire.",
     // weather
     "Forecast for {m} m.": "Previsioni per {m} m.",
     "Sunrise {a}, sunset {b}.": "Alba {a}, tramonto {b}.",

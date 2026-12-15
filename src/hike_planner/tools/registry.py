@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date, time
 
-from hike_planner import geo
+from hike_planner import geo, safety
 from hike_planner.network import route as network
 from hike_planner.rag import search, store
 from hike_planner.tools import trains, weather
@@ -276,6 +276,7 @@ def present_options(origin: str | None, day: str | None, options: list[dict]) ->
         route_summary(row)
         | _travel_fields(origin, travel.get(row["id"]))
         | {"why": plain(option["why"])}
+        | {"alerts": safety.card_alerts(row, _date(day) if day else None)}
         for row, option in zip(rows, options, strict=True)
     ]
     return ToolOutput(

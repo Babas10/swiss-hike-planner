@@ -1,5 +1,6 @@
 from datetime import date, datetime
 
+from hike_planner.safety import card_alerts, season_alerts
 from hike_planner.tools import closures
 from hike_planner.tools.weather import DayForecast
 from hike_planner.web.views import weather_alerts
@@ -108,3 +109,12 @@ def test_closure_lines_become_short_lat_lon_paths():
     assert len(path) <= closures.MAX_PATH_POINTS
     assert 46.9 < path[0][0] < 47.0 and 7.4 < path[0][1] < 7.5  # Bern, as [lat, lon]
     assert closures._path({"type": "Point", "coordinates": [2600000, 1200000]}) == []
+
+
+def test_alpine_trail_and_winter_height_warn_without_a_forecast():
+    route = {"max_alt_m": 2600, "trails": {"1": 8000, "2": 1500}}
+    kinds = [a["kind"] for a in card_alerts(route, date(2027, 1, 10))]
+    assert kinds == ["alpine", "season_snow"]
+    assert [a["kind"] for a in season_alerts(route, date(2027, 1, 10))] == ["season_snow"]
+    assert season_alerts(route, date(2027, 8, 10)) == []
+    assert season_alerts({"max_alt_m": 900}, date(2027, 1, 10)) == []

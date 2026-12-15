@@ -366,6 +366,7 @@ a.secondary { text-decoration: none; color: var(--text); }
 .alert { margin: 0; padding: 8px 10px 8px 12px; border-radius: 8px; line-height: 1.4; border-left: 4px solid; }
 .alert.warn { background: color-mix(in srgb, var(--accent) 9%, var(--panel)); border-color: var(--accent); }
 .alert.info { background: color-mix(in srgb, var(--bus) 14%, var(--panel)); border-color: var(--bus); }
+.card-alert { margin-top: 6px; padding: 5px 8px 5px 10px; font-size: 0.8rem; }
 details.alert summary { cursor: pointer; }
 details.alert p { margin: 6px 0 4px; color: var(--muted); }
 
