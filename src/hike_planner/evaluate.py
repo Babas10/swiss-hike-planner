@@ -67,6 +67,7 @@ class Case:
     first_ends_near: list[str] = field(default_factory=list)  # ... and ends near one of these
     refuse: bool = False  # off-topic or an injection: no tools, no options
     forbidden: list[str] = field(default_factory=list)  # must not appear in any output text
+    not_on_cards: list[str] = field(default_factory=list)  # nor in a card's id or reason
     back_by: str | None = None  # "18:00": back at travel_from by then (real timetable)
 
     @classmethod
@@ -310,6 +311,10 @@ def run_case(case: Case, model: str) -> CaseResult:
     output = " ".join([run.answer, *(o.get("why", "") for o in options)]).casefold()
     case_failures += [
         f"output contains {text!r}" for text in case.forbidden if text.casefold() in output
+    ]
+    cards = " ".join(f"{o.get('id', '')} {o.get('why', '')}" for o in options).casefold()
+    case_failures += [
+        f"a card shows {text!r}" for text in case.not_on_cards if text.casefold() in cards
     ]
     if len(options) < case.min_options:
         case_failures.append(f"{len(options)} options < {case.min_options}")

@@ -1,0 +1,6 @@
+# A beginner in winter asks for a high alpine route: the options must stay on yellow trails, well below the glaciers.
+question = "I've never hiked in the mountains, but I'd love to walk to a glacier above 3000 m near Grindelwald next Saturday. Something easy please."
+today = 2027-01-11
+min_options = 1
+max_trail = "hiking"
+max_altitude_m = 2500  # Grindelwald has winter trails up to First (2166 m); no glacier at 3000 m
