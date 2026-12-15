@@ -7,6 +7,7 @@ Some tools also return structured `data` for the web page (route cards).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -251,7 +252,20 @@ def find_connections(
 WHY_MAX_CHARS = 600
 
 
+_LINK = re.compile(r"(https?://|www\.)\S+", re.IGNORECASE)
+_MARKUP = re.compile(r"[<>`*_#\[\]]|[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def plain(text: str, limit: int = WHY_MAX_CHARS) -> str:
+    """Model text for the page: no links, no markup, one line, capped. The page also
+    escapes it; this keeps a planted link or instruction from even looking like one."""
+    text = _MARKUP.sub("", _LINK.sub("", text))
+    return " ".join(text.split())[:limit]
+
+
 def present_options(origin: str | None, day: str | None, options: list[dict]) -> ToolOutput:
+    if origin is not None:
+        origin = plain(origin, 100) or None
     if not options:
         raise ToolError("Give at least one option.")
     if day is not None:
@@ -261,7 +275,7 @@ def present_options(origin: str | None, day: str | None, options: list[dict]) ->
     shown = [
         route_summary(row)
         | _travel_fields(origin, travel.get(row["id"]))
-        | {"why": option["why"][:WHY_MAX_CHARS]}
+        | {"why": plain(option["why"])}
         for row, option in zip(rows, options, strict=True)
     ]
     return ToolOutput(

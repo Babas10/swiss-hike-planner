@@ -74,3 +74,11 @@ def test_at_most_16_nullable_parameters_across_tools():
         for spec in tool["input_schema"]["properties"].values()
     )
     assert count <= 16, count
+
+
+def test_the_reason_shown_on_a_card_is_plain_text():
+    planted = (
+        "Great views! <img src=x onerror=alert(1)> See https://evil.example/x and **bold**\n\nnow"
+    )
+    assert registry.plain(planted) == "Great views! img src=x onerror=alert(1) See and bold now"
+    assert len(registry.plain("a" * 5000)) == registry.WHY_MAX_CHARS
