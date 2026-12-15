@@ -74,10 +74,12 @@ CSP_DIRECTIVES = (
         "img-src 'self' data: blob: https://wmts.geo.admin.ch https://vectortiles.geo.admin.ch "
         "https://cdnjs.cloudflare.com/ajax/libs/leaflet/"
     ),
-    # The relief: AWS Terrain Tiles (elevation), fetched by MapLibre.
+    # MapLibre fetches from a worker (whose blocks never reach the page console): the
+    # vector tiles from vectortiles0 to 4, and the relief from AWS Terrain Tiles.
     (
-        "connect-src 'self' https://vectortiles.geo.admin.ch https://wmts.geo.admin.ch "
-        "https://s3.amazonaws.com/elevation-tiles-prod/"
+        "connect-src 'self' https://vectortiles.geo.admin.ch "
+        + " ".join(f"https://vectortiles{i}.geo.admin.ch" for i in range(5))
+        + " https://wmts.geo.admin.ch https://s3.amazonaws.com/elevation-tiles-prod/"
     ),
     "worker-src 'self' blob:",
     "font-src 'self'",

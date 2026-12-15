@@ -4,6 +4,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from fastapi.testclient import TestClient
 
+from hike_planner.web import app as app_module
 from hike_planner.web import auth, limits
 
 ENDPOINTS = {
@@ -156,3 +157,9 @@ def test_pages_carry_security_headers(signin):
     assert "frame-ancestors 'none'" in csp
     assert response.headers["x-content-type-options"] == "nosniff"
     assert response.headers["strict-transport-security"].startswith("max-age=")
+
+
+def test_the_map_tile_hosts_are_allowed():
+    """The style's tiles.json sends MapLibre to numbered hosts; a missing one blanks the map."""
+    for i in range(5):
+        assert f"https://vectortiles{i}.geo.admin.ch" in app_module.CSP
