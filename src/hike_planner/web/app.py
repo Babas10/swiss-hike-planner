@@ -60,6 +60,52 @@ app = FastAPI(title="Swiss hike planner")
 limits.SIGN_IN = auth.ENABLED
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 
+# A second line of defence behind escaping: even if text from a route, a stop or the model
+# ever reached the page as HTML, the browser would run no script from it. Scripts come only
+# from this site and the two pinned CDNs; the map from swisstopo and AWS Terrain Tiles; MapLibre's workers from
+# blob: URLs. Leaflet positions things with style attributes, hence 'unsafe-inline' for
+# styles (never for scripts).
+CSP_DIRECTIVES = (
+    "default-src 'self'",
+    "script-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
+    "style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net",
+    # Leaflet's own control icons come with its stylesheet from cdnjs.
+    (
+        "img-src 'self' data: blob: https://wmts.geo.admin.ch https://vectortiles.geo.admin.ch "
+        "https://cdnjs.cloudflare.com/ajax/libs/leaflet/"
+    ),
+    # The relief: AWS Terrain Tiles (elevation), fetched by MapLibre.
+    (
+        "connect-src 'self' https://vectortiles.geo.admin.ch https://wmts.geo.admin.ch "
+        "https://s3.amazonaws.com/elevation-tiles-prod/"
+    ),
+    "worker-src 'self' blob:",
+    "font-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+)
+CSP = "; ".join(CSP_DIRECTIVES)
+SECURITY_HEADERS = {
+    "Content-Security-Policy": CSP,
+    "X-Content-Type-Options": "nosniff",
+    "Referrer-Policy": "strict-origin-when-cross-origin",
+    "X-Frame-Options": "DENY",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=()",
+}
+
+
+@app.middleware("http")
+async def security_headers(request: Request, call_next) -> Response:
+    response = await call_next(request)
+    for name, value in SECURITY_HEADERS.items():
+        response.headers.setdefault(name, value)
+    if _secure(request):
+        response.headers.setdefault("Strict-Transport-Security", "max-age=31536000")
+    return response
+
+
 # The page offers no model choice: every question goes to this model.
 MODEL = os.getenv("HIKE_MODEL", agent.DEFAULT_MODEL)
 # While the agent thinks, the stream can go quiet for a long time; proxies on the way

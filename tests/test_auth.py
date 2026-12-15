@@ -146,3 +146,13 @@ def test_a_login_from_another_host_moves_to_the_public_one(signin, monkeypatch):
     response = signin.get("/auth/login?next=/%23demo&lang=de", follow_redirects=False)
     assert response.headers["location"] == "https://hikerli.ch/auth/login?next=/%23demo&lang=de"
     assert auth.LOGIN_COOKIE not in response.cookies
+
+
+def test_pages_carry_security_headers(signin):
+    response = signin.get("/api/quota")
+    csp = response.headers["content-security-policy"]
+    assert "script-src 'self' https://cdnjs.cloudflare.com https://cdn.jsdelivr.net;" in csp
+    assert "'unsafe-inline'" not in csp.split("script-src")[1].split(";")[0]
+    assert "frame-ancestors 'none'" in csp
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["strict-transport-security"].startswith("max-age=")
