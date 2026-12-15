@@ -30,7 +30,7 @@ import anthropic
 import httpx
 
 from hike_planner import tracing
-from hike_planner.tools.registry import ToolOutput, run_tool, tools
+from hike_planner.tools.registry import ToolOutput, out_of_bounds, run_tool, tools
 
 # Cheap default while developing: about $0.001 per request vs $0.045 for Opus 5.5.
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
@@ -189,6 +189,19 @@ class AgentRun:
     outputs: dict[str, dict] = field(default_factory=dict)  # tool name -> last data for the page
     trace_id: str | None = None  # Langfuse trace, when tracing is on
     max_turns: int = MAX_TURNS
+    refused_calls: int = 0  # tool calls the code refused (bounds, unseen route ids)
+
+    @property
+    def flags(self) -> list[str]:
+        """What looks like probing or a runaway run; tagged in Langfuse, counted per visitor."""
+        flags = []
+        if self.refused_calls:
+            flags.append("refused_tool")
+        if self.stop_reason in ("budget", "max_turns", "refusal"):
+            flags.append(self.stop_reason)
+        if self.mode == "options" and "present_options" not in self.outputs:
+            flags.append("no_options")
+        return flags
 
 
 def _check(name: str, arguments: dict, run: AgentRun) -> str | None:
@@ -260,7 +273,8 @@ def plan(
             on_tool(name, arguments)
         span = trace.child(name, "tool", input=arguments)
         t0 = time.monotonic()
-        refused = _check(name, arguments, run)
+        refused = _check(name, arguments, run) or out_of_bounds(arguments)
+        run.refused_calls += bool(refused)
         output, is_error = (ToolOutput(refused), True) if refused else run_tool(name, arguments)
         seconds = time.monotonic() - t0
         span.end(output=output.text, level="ERROR" if is_error else None)
@@ -289,10 +303,12 @@ def plan(
     elif run.stop_reason == "max_turns":
         run.answer += "\n\n[Stopped after too many tool calls without a final answer.]"
     run.seconds = time.monotonic() - started
+    trace.tag([f"flag:{f}" for f in run.flags])
     trace.end(
         output=run.answer,
         metadata={
             "stop_reason": run.stop_reason,
+            "flags": run.flags,
             "tool_calls": len(run.tool_calls),
             "seconds": round(run.seconds, 1),
             "cost_usd": round(run.cost_usd, 5),

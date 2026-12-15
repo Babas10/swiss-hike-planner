@@ -5,6 +5,8 @@ Each visitor may ask HIKE_QUESTIONS_PER_DAY questions a day (default 5). With si
 1), and all anonymous visitors together HIKE_ANONYMOUS_PER_DAY (default 20), since clearing
 cookies gives a new anonymous visitor. All visitors together may spend
 HIKE_DAILY_BUDGET_USD a day on models; 0 (the default) means no cap.
+A visitor whose questions are flagged HIKE_FLAGS_PER_DAY times (default 3: refused tool
+calls, off-topic questions, runs stopped by a limit) is paused for the rest of the day.
 Days follow Swiss time. Counts live in Postgres, so restarts and replicas share them.
 Visitors and accounts are stored as keyed hashes, never a cookie, an address or a name.
 """
@@ -23,6 +25,7 @@ DAILY_BUDGET_USD = float(os.getenv("HIKE_DAILY_BUDGET_USD", "0"))
 ENABLED = os.getenv("HIKE_LIMITS", "on") != "off"
 FREE_QUESTIONS = int(os.getenv("HIKE_FREE_QUESTIONS", "1"))
 ANONYMOUS_PER_DAY = int(os.getenv("HIKE_ANONYMOUS_PER_DAY", "20"))
+FLAGS_PER_DAY = int(os.getenv("HIKE_FLAGS_PER_DAY", "3"))
 SIGN_IN = False  # set by the app when sign-in is configured
 _KEY = os.getenv("HIKE_VISITOR_KEY", "hikerli-dev").encode()
 _ACCOUNT = "acct:"  # accounts' ids start with this; anonymous visitors' never do
@@ -35,7 +38,8 @@ CREATE TABLE IF NOT EXISTS daily_usage (
     questions INTEGER NOT NULL DEFAULT 0,
     cost_usd  DOUBLE PRECISION NOT NULL DEFAULT 0,
     PRIMARY KEY (day, visitor)
-)"""
+);
+ALTER TABLE daily_usage ADD COLUMN IF NOT EXISTS flagged INTEGER NOT NULL DEFAULT 0"""
 _ready = False
 
 
@@ -103,7 +107,8 @@ def _connect():
 _COUNTS = (
     "SELECT coalesce(sum(cost_usd), 0) AS spent, "
     "coalesce(sum(questions) FILTER (WHERE visitor = %s), 0) AS asked, "
-    "coalesce(sum(questions) FILTER (WHERE visitor NOT LIKE 'acct:%%'), 0) AS anonymous "
+    "coalesce(sum(questions) FILTER (WHERE visitor NOT LIKE 'acct:%%'), 0) AS anonymous, "
+    "coalesce(sum(flagged) FILTER (WHERE visitor = %s), 0) AS flagged "
     f"FROM daily_usage WHERE day = {_TODAY}"
 )
 
@@ -112,7 +117,7 @@ def quota(visitor: str) -> Quota:
     if not ENABLED:
         return Quota(None)
     with _connect() as conn:
-        row = conn.execute(_COUNTS, (visitor,)).fetchone()
+        row = conn.execute(_COUNTS, (visitor, visitor)).fetchone()
     return _left(visitor, row["asked"], row["anonymous"])
 
 
@@ -123,9 +128,9 @@ def take(visitor: str) -> Quota:
     with _connect() as conn, conn.transaction():
         # One question at a time, so two parallel requests cannot both take the last slot.
         conn.execute("SELECT pg_advisory_xact_lock(hashtext('hikerli-daily-usage'))")
-        row = conn.execute(_COUNTS, (visitor,)).fetchone()
+        row = conn.execute(_COUNTS, (visitor, visitor)).fetchone()
         allowed = _left(visitor, row["asked"], row["anonymous"])
-        check(allowed, row["spent"])
+        check(allowed, row["spent"], row["flagged"])
         conn.execute(
             f"INSERT INTO daily_usage (day, visitor, questions) VALUES ({_TODAY}, %s, 1) "
             "ON CONFLICT (day, visitor) DO UPDATE SET questions = daily_usage.questions + 1",
@@ -134,8 +139,13 @@ def take(visitor: str) -> Quota:
     return Quota(allowed.left - 1)
 
 
-def check(allowed: Quota, spent: float) -> None:
+def check(allowed: Quota, spent: float, flagged: int = 0) -> None:
     """Raise if a question may not be asked now (no database: easy to test)."""
+    if FLAGS_PER_DAY and flagged >= FLAGS_PER_DAY:
+        raise LimitReached(
+            "Hikerli has paused your questions for today: several could not be answered as "
+            "Swiss hikes. Come back tomorrow to keep planning your hikes."
+        )
     if allowed.left == 0:
         raise (
             SignInRequired(sign_in_message())
@@ -149,13 +159,14 @@ def check(allowed: Quota, spent: float) -> None:
         )
 
 
-def record(visitor: str, cost_usd: float, *, refund: bool = False) -> None:
-    """Add a finished run's cost; refund the question if the run failed on our side."""
+def record(visitor: str, cost_usd: float, *, refund: bool = False, flagged: bool = False) -> None:
+    """Add a finished run's cost; refund the question if the run failed on our side, and
+    count it against the visitor if it was flagged (see agent.AgentRun.flags)."""
     if not ENABLED:
         return
     with _connect() as conn:
         conn.execute(
-            f"UPDATE daily_usage SET cost_usd = cost_usd + %s, "
-            f"questions = questions - %s WHERE day = {_TODAY} AND visitor = %s",
-            (cost_usd, 1 if refund else 0, visitor),
+            f"UPDATE daily_usage SET cost_usd = cost_usd + %s, questions = questions - %s, "
+            f"flagged = flagged + %s WHERE day = {_TODAY} AND visitor = %s",
+            (cost_usd, 1 if refund else 0, 1 if flagged else 0, visitor),
         )

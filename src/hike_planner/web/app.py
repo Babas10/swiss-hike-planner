@@ -317,7 +317,9 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
                     on_tool=lambda name, args: emit("tool", {"name": name, "arguments": args}),
                     on_result=on_result,
                 )
-            limits.record(visitor, run.cost_usd)
+            limits.record(visitor, run.cost_usd, flagged=bool(run.flags))
+            if run.flags:
+                log.warning("flagged %s", json.dumps({"visitor": visitor[:12], "flags": run.flags}))
             # Model, tokens and cost stay on the server: the page does not show them.
             log.info("answered %s", json.dumps(_usage(run)))
             emit(

@@ -48,6 +48,15 @@ class Observation:
             log.warning("tracing failed", exc_info=True)
             return NOOP
 
+    def tag(self, tags: list[str]) -> None:
+        """Add tags to the whole trace, so flagged questions can be filtered and counted."""
+        if self._obs is None or not tags:
+            return
+        try:
+            self._obs.update_trace(tags=tags)
+        except Exception:
+            log.warning("tracing failed", exc_info=True)
+
     def end(self, **fields: Any) -> None:
         if self._obs is None:
             return

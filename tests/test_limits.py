@@ -1,3 +1,5 @@
+import pytest
+
 from hike_planner.web import limits
 
 
@@ -54,6 +56,7 @@ def test_quiet_streams_get_keep_alives(monkeypatch):
     def slow_plan(question, **kwargs):
         time.sleep(0.3)
         return SimpleNamespace(
+            flags=[],
             answer="done",
             stop_reason="end_turn",
             trace_id=None,
@@ -76,3 +79,9 @@ def test_quiet_streams_get_keep_alives(monkeypatch):
     assert body.count(": keep-alive") >= 2
     assert body.rstrip().splitlines()[-2] == "event: done"
     assert "cost_usd" not in body and '"model"' not in body  # the page never sees them
+
+
+def test_a_visitor_flagged_too_often_is_paused_for_the_day():
+    limits.check(limits.Quota(3), 0, flagged=limits.FLAGS_PER_DAY - 1)
+    with pytest.raises(limits.LimitReached, match="paused"):
+        limits.check(limits.Quota(3), 0, flagged=limits.FLAGS_PER_DAY)

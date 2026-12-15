@@ -281,3 +281,4 @@ def test_only_routes_a_tool_returned_can_be_presented(fake_tools, monkeypatch):
     refused, shown = run.tool_calls[1], run.tool_calls[2]
     assert refused.is_error and "'47.0', '99.99'" in refused.result
     assert not shown.is_error
+    assert "refused_tool" in run.flags
