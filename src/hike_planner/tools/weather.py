@@ -83,12 +83,31 @@ def forecast(
     today: date | None = None,
 ) -> DayForecast:
     """Forecast for `day` between `from_hour` and `to_hour` local time."""
+    raw = _raw(lat, lon, day, elevation_m, today)
+    return parse_forecast(raw, day, from_hour, to_hour)
+
+
+def temperatures(
+    lat: float, lon: float, day: date, *, elevation_m: float, today: date | None = None
+) -> tuple[list[tuple[int, float]], datetime]:
+    """(hour, °C) for every hour of `day` at `elevation_m`, and the sunrise: when the snow
+    froze overnight and when it warms up (see avalanche.timing)."""
+    raw = _raw(lat, lon, day, elevation_m, today)
+    hourly = raw["hourly"]
+    temps = [
+        (datetime.fromisoformat(stamp).hour, value)
+        for stamp, value in zip(hourly["time"], hourly["temperature_2m"], strict=True)
+        if value is not None
+    ]
+    return temps, datetime.fromisoformat(raw["daily"]["sunrise"][0])
+
+
+def _raw(lat: float, lon: float, day: date, elevation_m: float | None, today: date | None) -> dict:
     today = today or date.today()
     if not today <= day < today + timedelta(days=FORECAST_DAYS):
         raise ForecastUnavailable(
             f"No forecast for {day}: only today to {today + timedelta(days=FORECAST_DAYS - 1)}."
         )
-
     params = {
         "latitude": f"{lat:.4f}",
         "longitude": f"{lon:.4f}",
@@ -100,8 +119,7 @@ def forecast(
     }
     if elevation_m is not None:
         params["elevation"] = f"{elevation_m:.0f}"
-    raw = cached_json("open-meteo", "GET", API, params=params, max_age_s=CACHE_S)
-    return parse_forecast(raw, day, from_hour, to_hour)
+    return cached_json("open-meteo", "GET", API, params=params, max_age_s=CACHE_S)
 
 
 def parse_forecast(raw: dict, day: date, from_hour: int = 8, to_hour: int = 18) -> DayForecast:
