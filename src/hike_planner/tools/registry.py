@@ -571,6 +571,31 @@ TOOLS = [
 ]
 
 
+# Bounds on what the model may ask, checked before a tool runs (strict schemas cannot carry
+# them). They keep an odd or hijacked request from building huge routes or long searches.
+MAX_TEXT = 200  # characters in any text argument, and in each item of a list
+MAX_ITEMS = {"places": 8, "via": 5, "end_near": 5, "cantons": 26, "options": 6}
+MAX_NUMBER = {
+    "max_hours": 12, "min_hours": 12, "hours": 10, "max_travel_hours": 6,
+    "max_ascent_m": 5000, "min_ascent_m": 5000, "max_altitude_m": 4700, "min_altitude_m": 4700,
+}  # fmt: skip
+
+
+def out_of_bounds(arguments: dict) -> str | None:
+    """Why the arguments are outside the bounds, or None if they are fine."""
+    for key, value in arguments.items():
+        if isinstance(value, str) and len(value) > MAX_TEXT:
+            return f"{key} is too long: at most {MAX_TEXT} characters."
+        if isinstance(value, list):
+            if len(value) > MAX_ITEMS.get(key, 10):
+                return f"{key} has too many items: at most {MAX_ITEMS.get(key, 10)}."
+            if any(isinstance(v, str) and len(v) > MAX_TEXT for v in value):
+                return f"An item of {key} is too long: at most {MAX_TEXT} characters."
+        if key in MAX_NUMBER and value is not None and not 0 <= value <= MAX_NUMBER[key]:
+            return f"{key} must be between 0 and {MAX_NUMBER[key]}."
+    return None
+
+
 def tools(names: list[str]) -> list[dict]:
     """Tool definitions in Anthropic format, in a fixed order (keeps prompt caching stable)."""
     return [t for t in TOOLS if t["name"] in names]
@@ -581,6 +606,8 @@ def run_tool(name: str, arguments: dict) -> tuple[ToolOutput, bool]:
     handler = HANDLERS.get(name)
     if handler is None:
         return ToolOutput(f"Unknown tool {name!r}."), True
+    if problem := out_of_bounds(arguments):
+        return ToolOutput(problem), True
     try:
         result = handler(**arguments)
         return (result if isinstance(result, ToolOutput) else ToolOutput(result)), False

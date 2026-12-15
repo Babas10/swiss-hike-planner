@@ -12,7 +12,7 @@ from pgvector.psycopg import register_vector
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
-from hike_planner.config import DATABASE_URL, ROOT
+from hike_planner.config import DATABASE_URL, ROOT, STATEMENT_TIMEOUT_MS
 
 SCHEMA = ROOT / "sql" / "schema.sql"
 
@@ -40,7 +40,10 @@ COLUMNS = [
 
 
 def connect() -> psycopg.Connection:
-    conn = psycopg.connect(DATABASE_URL, row_factory=dict_row)
+    options = (
+        {"options": f"-c statement_timeout={STATEMENT_TIMEOUT_MS}"} if STATEMENT_TIMEOUT_MS else {}
+    )
+    conn = psycopg.connect(DATABASE_URL, row_factory=dict_row, **options)
     conn.execute("CREATE EXTENSION IF NOT EXISTS vector")
     register_vector(conn)
     return conn

@@ -1,3 +1,5 @@
+import pytest
+
 from hike_planner.tools import registry
 
 
@@ -82,3 +84,17 @@ def test_the_reason_shown_on_a_card_is_plain_text():
     )
     assert registry.plain(planted) == "Great views! img src=x onerror=alert(1) See and bold now"
     assert len(registry.plain("a" * 5000)) == registry.WHY_MAX_CHARS
+
+
+def test_tool_arguments_out_of_bounds_are_refused_before_the_tool_runs(monkeypatch):
+    monkeypatch.setattr(registry.network, "plan", lambda *a: pytest.fail("the tool ran"))
+    for arguments, word in [
+        ({"places": ["Wengen"] * 9, "max_trail": "hiking"}, "too many"),
+        ({"places": ["x" * 300, "Mürren"], "max_trail": "hiking"}, "too long"),
+    ]:
+        output, is_error = registry.run_tool("plan_custom_route", arguments)
+        assert is_error and word in output.text
+    assert "between 0 and 10" in registry.out_of_bounds({"hours": 40, "via": None})
+    assert (
+        registry.out_of_bounds({"hours": 4, "via": ["Oeschinensee"], "start": "Kandersteg"}) is None
+    )
