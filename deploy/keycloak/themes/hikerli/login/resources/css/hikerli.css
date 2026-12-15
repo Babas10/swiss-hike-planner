@@ -1,5 +1,5 @@
 /* Hikerli's look over Keycloak's login pages: the app's colours (style.css), its system
-   font, the town icon as the logo and a faint forest behind the card. */
+   font, the town icon as the logo and the homepage's map behind the card. */
 :root {
   --hk-bg: #f6f5f1;
   --hk-panel: #ffffff;
@@ -37,17 +37,17 @@ body#keycloak-bg {
   background: var(--hk-bg);
   color: var(--hk-text);
 }
-/* A faint forest of the map's firs, fading out towards the top. */
-body#keycloak-bg::before {
+/* The homepage's map of Switzerland (a still of it, panel hidden), as on hikerli.ch;
+   darkened in the dark theme. #e8e8e8 is the map's own grey beyond the image. */
+body#keycloak-bg {
+  background: #e8e8e8 url("../img/map.webp") center / cover no-repeat fixed;
+}
+html.pf-v5-theme-dark body#keycloak-bg::before {
   content: "";
   position: fixed;
   inset: 0;
   z-index: -1;
-  background: url("../img/firs.svg") repeat;
-  background-size: 96px 96px;
-  opacity: 0.16;
-  -webkit-mask-image: linear-gradient(to top, #000 0%, transparent 85%);
-  mask-image: linear-gradient(to top, #000 0%, transparent 85%);
+  background: rgba(10, 14, 12, 0.55);
 }
 .pf-v5-c-login__container {
   grid-template-columns: min(30rem, calc(100vw - 32px));

@@ -13,6 +13,7 @@ Run it again after changing the theme. A realm change after the first import goe
 the admin console or API: Keycloak only imports a realm that does not exist yet.
 """
 
+import base64
 import json
 import sys
 from pathlib import Path
@@ -70,17 +71,25 @@ def realm() -> str:
     )
 
 
-def theme_files() -> list[tuple[str, str]]:
+TEXT = {".ftl", ".properties", ".css", ".svg", ".js", ".html", ".txt", ".json"}
+
+
+def theme_files() -> list[tuple[str, Path]]:
     root = HERE / "themes" / "hikerli"
-    return sorted((str(p.relative_to(root)), p.read_text()) for p in root.rglob("*") if p.is_file())
+    return sorted((str(p.relative_to(root)), p) for p in root.rglob("*") if p.is_file())
 
 
 def theme() -> str:
     files = theme_files()
     key = {path: path.replace("/", "__") for path, _ in files}
+    text = [(path, p.read_text()) for path, p in files if p.suffix in TEXT]
+    binary = [(path, p.read_bytes()) for path, p in files if p.suffix not in TEXT]
     data = "".join(
-        f"  {key[path]}: |-\n" + "".join(f"    {line}\n" for line in text.rstrip("\n").split("\n"))
-        for path, text in files
+        f"  {key[path]}: |-\n" + "".join(f"    {line}\n" for line in body.rstrip("\n").split("\n"))
+        for path, body in text
+    )
+    binary_data = "".join(
+        f"  {key[path]}: {base64.b64encode(body).decode()}\n" for path, body in binary
     )
     items = "".join(f"#   - {{key: {key[p]}, path: {p}}}\n" for p, _ in files)
     return (
@@ -92,6 +101,7 @@ def theme() -> str:
         + f"metadata:\n  name: hikerli-theme\n  namespace: {NAMESPACE}\n"
         + "data:\n"
         + data
+        + ("binaryData:\n" + binary_data if binary_data else "")
     )
 
 
