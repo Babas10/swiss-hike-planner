@@ -37,6 +37,7 @@ app:
   # Spending limits (see src/hike_planner/web/limits.py).
   questionsPerDay: 5        # per visitor (browser)
   dailyBudgetUsd: 0         # all visitors together, in USD; 0 means no cap
+  statementTimeoutMs: 30000 # the longest any database query of the app may run
   # The one model that answers every question (the page offers no choice).
   model: deepseek/deepseek-v4.1-flash-1017
   # Langfuse server for traces (empty: tracing off). LANGFUSE_PUBLIC_KEY and
@@ -85,6 +86,27 @@ ingress:
   clusterIssuer: letsencrypt
   annotations: {}
 
-# Only the app may connect to the database.
+# Who may talk to whom. The database takes connections only from the app and opens none.
+# The app takes connections only from the ingress routers, and opens them only to the
+# database, DNS, Langfuse and HTTPS (which hosts: see egressFirewall).
 networkPolicy:
   enabled: true
+  ingressNamespace: {policy-group.network.openshift.io/ingress: ""}   # OpenShift routers
+  dnsNamespace: {kubernetes.io/metadata.name: openshift-dns}
+  langfuse:                 # in-cluster traces, if langfuseUrl points there
+    namespace: langfuse
+    port: 3000
+
+# OpenShift (OVN-Kubernetes) only: the outside hosts the app may reach, everything else
+# is dropped. A hijacked or buggy run can then send nothing anywhere else.
+egressFirewall:
+  enabled: false
+  hosts:
+    - openrouter.ai           # the model
+    - api.anthropic.com       # the model, for Claude models
+    - api.voyageai.com        # embeddings of the question
+    - transport.opendata.ch   # timetables
+    - api.open-meteo.com      # weather
+    - api3.geo.admin.ch       # closures, places, heights
+    - data.geo.admin.ch       # swisstopo data
+  cidrs: []                 # extra destinations, e.g. the ingress VIP for Keycloak

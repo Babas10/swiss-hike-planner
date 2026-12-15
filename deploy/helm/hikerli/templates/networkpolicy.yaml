@@ -7,11 +7,50 @@ metadata:
 spec:
   podSelector:
     matchLabels: {{- include "hikerli.selector" (dict "root" . "component" "db") | nindent 6 }}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]  # no egress rules: it opens no connections
   ingress:
     - from:
         - podSelector:
             matchLabels: {{- include "hikerli.selector" (dict "root" . "component" "app") | nindent 14 }}
       ports:
         - {port: 5432}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "hikerli.fullname" . }}-app
+  labels: {{- include "hikerli.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels: {{- include "hikerli.selector" (dict "root" . "component" "app") | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels: {{- toYaml .Values.networkPolicy.ingressNamespace | nindent 14 }}
+      ports:
+        - {port: 8080}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {{- include "hikerli.selector" (dict "root" . "component" "db") | nindent 14 }}
+      ports:
+        - {port: 5432}
+    - to:
+        - namespaceSelector:
+            matchLabels: {{- toYaml .Values.networkPolicy.dnsNamespace | nindent 14 }}
+      ports:
+        - {port: 53, protocol: UDP}
+        - {port: 53, protocol: TCP}
+        - {port: 5353, protocol: UDP}
+        - {port: 5353, protocol: TCP}
+    {{- with .Values.networkPolicy.langfuse }}
+    - to:
+        - namespaceSelector:
+            matchLabels: {kubernetes.io/metadata.name: {{ .namespace }}}
+      ports:
+        - {port: {{ .port }}}
+    {{- end }}
+    - ports:  # outside APIs; the egress firewall narrows them to named hosts
+        - {port: 443}
 {{- end }}
