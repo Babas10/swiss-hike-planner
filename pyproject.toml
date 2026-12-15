@@ -28,9 +28,11 @@ hike-route = "hike_planner.network.route:main"
 hike-rail = "hike_planner.network.rail:main"
 hike-catalog = "hike_planner.network.catalog:main"
 hike-eval = "hike_planner.evaluate:main"
+hike-ski = "hike_planner.ski.tours:main"
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+data = ["pillow"]  # hike-ski reads map tiles
 
 [build-system]
 requires = ["hatchling"]

@@ -186,7 +186,10 @@ def _within(lat_a, lon_a, lat_b, lon_b, km: float) -> str:
 
 
 def get_route(conn: psycopg.Connection, route_id: str) -> dict | None:
-    """An official stage, or a custom route built on the trail network (id 'custom-...')."""
+    """An official stage, a custom route built on the trail network (id 'custom-...'), or
+    a ski tour (id 'ski-...', in the same shape, see ski_as_route)."""
+    if route_id.startswith(SKI_PREFIX):
+        return get_ski_tour(conn, route_id)
     if route_id.startswith(CUSTOM_PREFIX):
         row = conn.execute("SELECT route FROM custom_routes WHERE id = %s", (route_id,)).fetchone()
         return row["route"] if row else None
@@ -217,7 +220,133 @@ def save_custom_route(conn: psycopg.Connection, route: dict, profile: list) -> N
 
 
 def get_stored_profile(conn: psycopg.Connection, route_id: str) -> list | None:
-    """The profile of a custom or generated route; None for official stages."""
-    table = "custom_routes" if route_id.startswith(CUSTOM_PREFIX) else "routes"
+    """The profile of a custom or generated route or a ski tour; None for official stages."""
+    table = (
+        "custom_routes"
+        if route_id.startswith(CUSTOM_PREFIX)
+        else "ski_tours"
+        if route_id.startswith(SKI_PREFIX)
+        else "routes"
+    )
     row = conn.execute(f"SELECT profile FROM {table} WHERE id = %s", (route_id,)).fetchone()
     return row["profile"] if row else None
+
+
+# ---------------------------------------------------------------- ski tours
+
+SKI_PREFIX = "ski-"
+SKI_COLUMNS = [
+    "id", "title", "summit", "grade", "grade_rank", "canton", "region", "distance_km",
+    "ascent_m", "ascent_min", "start_alt_m", "max_alt_m", "start_lat", "start_lon", "top_lat",
+    "top_lon", "steep_m", "max_class", "max_class_on_track", "sections", "wildlife", "profile",
+    "card", "source_url",
+]  # fmt: skip
+SKI_JSON = {"sections", "wildlife", "profile"}
+SKI_DESCENT_MIN_PER_1000M = 60  # skiing down: about an hour per 1000 m for a touring party
+
+
+def upsert_ski_tours(conn: psycopg.Connection, rows: Iterable[dict]) -> int:
+    placeholders = ", ".join(f"%({c})s" for c in SKI_COLUMNS)
+    updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in SKI_COLUMNS if c != "id")
+    sql = (
+        f"INSERT INTO ski_tours ({', '.join(SKI_COLUMNS)}) VALUES ({placeholders}) "
+        f"ON CONFLICT (id) DO UPDATE SET {updates}, "
+        "embedding = CASE WHEN ski_tours.card = EXCLUDED.card THEN ski_tours.embedding END"
+    )
+    count = 0
+    with conn.cursor() as cur:
+        for row in rows:
+            cur.execute(sql, {k: Jsonb(v) if k in SKI_JSON else v for k, v in row.items()})
+            count += 1
+    conn.commit()
+    return count
+
+
+def ski_tours_missing_embeddings(conn: psycopg.Connection) -> list[dict]:
+    return conn.execute(
+        "SELECT id, card FROM ski_tours WHERE embedding IS NULL ORDER BY id"
+    ).fetchall()
+
+
+def save_ski_embeddings(conn: psycopg.Connection, items: list[tuple[str, list[float]]]) -> None:
+    with conn.cursor() as cur:
+        cur.executemany(
+            "UPDATE ski_tours SET embedding = %s WHERE id = %s",
+            [(np.array(vector, dtype=np.float32), tour_id) for tour_id, vector in items],
+        )
+    conn.commit()
+
+
+@dataclass
+class SkiFilters:
+    """Hard limits for the ski tour search."""
+
+    max_grade_rank: float | None = None
+    max_ascent_m: int | None = None
+    min_ascent_m: int | None = None
+    max_class_on_track: int | None = None  # 0: stay under 30° all the way up
+    cantons: list[str] | None = None
+    start_near: tuple[float, float] | None = None
+    near_km: float = 10
+
+
+_SKI_FIELDS = (
+    "id, title, summit, grade, grade_rank, canton, region, distance_km, ascent_m, ascent_min, "
+    "start_alt_m, max_alt_m, start_lat, start_lon, top_lat, top_lon, steep_m, max_class, "
+    "max_class_on_track, sections, wildlife, card, source_url"
+)
+
+
+def search_ski_tours(
+    conn: psycopg.Connection, query_vector: list[float], filters: SkiFilters, limit: int = 5
+) -> list[dict]:
+    where = ["embedding IS NOT NULL"]
+    params: dict = {"q": np.array(query_vector, dtype=np.float32), "limit": limit}
+    if filters.max_grade_rank is not None:
+        where.append("grade_rank <= %(max_grade)s")
+        params["max_grade"] = filters.max_grade_rank
+    if filters.max_ascent_m is not None:
+        where.append("ascent_m <= %(max_ascent)s")
+        params["max_ascent"] = filters.max_ascent_m
+    if filters.min_ascent_m is not None:
+        where.append("ascent_m >= %(min_ascent)s")
+        params["min_ascent"] = filters.min_ascent_m
+    if filters.max_class_on_track is not None:
+        where.append("max_class_on_track <= %(max_class)s")
+        params["max_class"] = filters.max_class_on_track
+    if filters.cantons:
+        where.append("canton = ANY(%(cantons)s)")
+        params["cantons"] = [c.upper() for c in filters.cantons]
+    if filters.start_near:
+        lat, lon = filters.start_near
+        where.append(_within("start_lat", "start_lon", lat, lon, filters.near_km))
+    rows = conn.execute(
+        f"SELECT {_SKI_FIELDS}, 1 - (embedding <=> %(q)s) AS similarity FROM ski_tours "
+        f"WHERE {' AND '.join(where)} ORDER BY embedding <=> %(q)s LIMIT %(limit)s",
+        params,
+    ).fetchall()
+    return [ski_as_route(r) for r in rows]
+
+
+def get_ski_tour(conn: psycopg.Connection, tour_id: str) -> dict | None:
+    row = conn.execute(f"SELECT {_SKI_FIELDS} FROM ski_tours WHERE id = %s", (tour_id,)).fetchone()
+    return ski_as_route(row) if row else None
+
+
+def ski_as_route(row: dict) -> dict:
+    """A ski tour in the shape of a route record, so cards, pages and trips handle both.
+
+    Up and down the same way: it ends where it starts. Its time is the way up plus about
+    an hour per 1000 m down.
+    """
+    down = round(row["ascent_m"] / 1000 * SKI_DESCENT_MIN_PER_1000M)
+    return {
+        **row,
+        "kind": "ski",
+        "descent_m": row["ascent_m"],
+        "hiking_time_min": row["ascent_min"] + down,
+        "end_lat": row["start_lat"],
+        "end_lon": row["start_lon"],
+        "generated": False,
+        "trails": None,
+    }
