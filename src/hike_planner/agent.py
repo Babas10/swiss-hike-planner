@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from collections.abc import Callable
@@ -34,6 +35,11 @@ from hike_planner.tools.registry import ToolOutput, run_tool, tools
 # Cheap default while developing: about $0.001 per request vs $0.045 for Opus 5.5.
 DEFAULT_MODEL = "deepseek/deepseek-v4.1-flash-1017"
 MAX_TURNS = 15
+# The page's search makes one or two tool calls; anything far beyond is a loop, or a
+# request pulling the agent somewhere else.
+OPTIONS_MAX_TURNS = 6
+# One question may not cost more than this (USD): the run stops before the next tool call.
+MAX_RUN_USD = float(os.getenv("HIKE_MAX_RUN_USD", "0.5"))
 # The SDK default is 10 minutes per request: one stuck request then blocks a page for
 # 20 minutes with retries. A turn here takes seconds, so fail fast and retry instead.
 REQUEST_TIMEOUT_S = 90
@@ -182,6 +188,38 @@ class AgentRun:
     seconds: float = 0.0
     outputs: dict[str, dict] = field(default_factory=dict)  # tool name -> last data for the page
     trace_id: str | None = None  # Langfuse trace, when tracing is on
+    max_turns: int = MAX_TURNS
+
+
+def _check(name: str, arguments: dict, run: AgentRun) -> str | None:
+    """Rules the code enforces rather than asks for. Returns why a call is refused.
+
+    The page may only show routes a tool returned in this run: an id from memory, or one
+    planted in a request or a route description, is sent back as an error.
+    """
+    if name != "present_options":
+        return None
+    seen = "\n".join(c.result for c in run.tool_calls if not c.is_error)
+    unseen = [
+        o.get("route_id")
+        for o in arguments.get("options") or []
+        if not re.search(rf"(?<![\w.-]){re.escape(str(o.get('route_id')))}(?![\w.-])", seen)
+    ]
+    if unseen:
+        return (
+            f"Route ids {', '.join(map(repr, unseen))} were not in any tool result in this "
+            "conversation. Only present routes that search_routes, plan_custom_route or "
+            "plan_loop returned."
+        )
+    return None
+
+
+def _over_budget(run: AgentRun) -> bool:
+    """True, and the run marked as stopped, once it has cost MAX_RUN_USD."""
+    if run.cost_usd < MAX_RUN_USD:
+        return False
+    run.stop_reason = "budget"
+    return True
 
 
 ToolHook = Callable[[str, dict], None]
@@ -206,7 +244,9 @@ def plan(
     `on_result(name, output, is_error)` after, to show progress.
     """
     today = today or date.today()
-    run = AgentRun(question, model, mode)
+    run = AgentRun(
+        question, model, mode, max_turns=OPTIONS_MAX_TURNS if mode == "options" else MAX_TURNS
+    )
     started = time.monotonic()
     system, tool_names = MODES[mode]
     # Today's date goes in the user turn, not the system prompt, so the system prompt
@@ -220,7 +260,8 @@ def plan(
             on_tool(name, arguments)
         span = trace.child(name, "tool", input=arguments)
         t0 = time.monotonic()
-        output, is_error = run_tool(name, arguments)
+        refused = _check(name, arguments, run)
+        output, is_error = (ToolOutput(refused), True) if refused else run_tool(name, arguments)
         seconds = time.monotonic() - t0
         span.end(output=output.text, level="ERROR" if is_error else None)
         run.tool_calls.append(ToolCall(name, arguments, output.text, is_error, seconds))
@@ -243,6 +284,8 @@ def plan(
         run.answer = run.answer or "The request was declined."
     elif run.stop_reason in ("max_tokens", "length"):
         run.answer += "\n\n[Answer cut off: the response hit the token limit.]"
+    elif run.stop_reason == "budget":
+        run.answer += "\n\n[Stopped: this question reached its cost limit.]"
     elif run.stop_reason == "max_turns":
         run.answer += "\n\n[Stopped after too many tool calls without a final answer.]"
     run.seconds = time.monotonic() - started
@@ -275,7 +318,7 @@ def _anthropic_loop(
     messages: list[dict] = [{"role": "user", "content": user}]
     response = None
     turn_input: list = [{"role": "system", "content": system}, *messages]
-    for _ in range(MAX_TURNS):
+    for _ in range(run.max_turns):
         generation = trace.child("model", "generation", model=run.model, input=turn_input)
         cost_before = run.cost_usd
         response = client.beta.messages.create(
@@ -304,6 +347,8 @@ def _anthropic_loop(
         if response.stop_reason == "pause_turn":
             continue
         if response.stop_reason != "tool_use":
+            break
+        if _over_budget(run):
             break
 
         results = []
@@ -393,7 +438,7 @@ def _openrouter_loop(
     headers = {"Authorization": f"Bearer {key}", "X-Title": "swiss-hike-planner"}
     with httpx.Client(timeout=REQUEST_TIMEOUT_S, headers=headers) as http:
         turn_input: list = list(messages)
-        for _ in range(MAX_TURNS):
+        for _ in range(run.max_turns):
             generation = trace.child("model", "generation", model=run.model, input=turn_input)
             cost_before = run.cost_usd
             body = _openrouter_request(
@@ -425,7 +470,7 @@ def _openrouter_loop(
             # Keep the whole message (reasoning details included) for the next turn.
             messages.append(message)
             calls = message.get("tool_calls") or []
-            if not calls:
+            if not calls or _over_budget(run):
                 break
             for call in calls:
                 try:

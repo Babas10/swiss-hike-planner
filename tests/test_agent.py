@@ -224,3 +224,60 @@ def test_openrouter_needs_a_key(monkeypatch):
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
     with pytest.raises(RuntimeError, match="OPENROUTER_API_KEY"):
         agent.plan("Hike?", model="deepseek/deepseek-v4.1-flash-1017")
+
+
+def test_a_question_stops_at_its_cost_limit(fake_tools, monkeypatch):
+    monkeypatch.setattr(agent, "MAX_RUN_USD", 0.0000001)
+    looping = NS(
+        stop_reason="tool_use",
+        usage=usage(),
+        content=[tool_use("t", "search_routes", {"query": "x"})],
+    )
+    client = FakeClient([looping] * 5)
+    run = agent.plan("Hike?", model="claude-opus-5-5", client=client)
+    assert run.stop_reason == "budget" and run.tool_calls == []  # no tool ran past the limit
+    assert len(client.requests) == 1 and "cost limit" in run.answer
+
+
+def test_the_page_search_has_fewer_turns(fake_tools):
+    looping = NS(
+        stop_reason="tool_use",
+        usage=usage(),
+        content=[tool_use("t", "search_routes", {"query": "x"})],
+    )
+    client = FakeClient([looping] * 20)
+    run = agent.plan("Hike?", mode="options", model="claude-opus-5-5", client=client)
+    assert run.stop_reason == "max_turns" and len(client.requests) == agent.OPTIONS_MAX_TURNS
+
+
+def test_only_routes_a_tool_returned_can_be_presented(fake_tools, monkeypatch):
+    results = {"search_routes": "1. [47.01] Zürichsee-Rundweg, 14.5 km"}
+    monkeypatch.setattr(
+        agent, "run_tool", lambda name, args: (ToolOutput(results.get(name, "Shown.")), False)
+    )
+    present = lambda *ids: {
+        "origin": None,
+        "day": None,
+        "options": [{"route_id": i, "why": "fits"} for i in ids],
+    }
+    client = FakeClient(
+        [
+            NS(stop_reason="tool_use", usage=usage(), content=[tool_use("a", "search_routes", {})]),
+            # 47.0 is a prefix of a real id and 99.99 was never returned: both refused.
+            NS(
+                stop_reason="tool_use",
+                usage=usage(),
+                content=[tool_use("b", "present_options", present("47.01", "47.0", "99.99"))],
+            ),
+            NS(
+                stop_reason="tool_use",
+                usage=usage(),
+                content=[tool_use("c", "present_options", present("47.01"))],
+            ),
+            NS(stop_reason="end_turn", usage=usage(), content=[text("ok")]),
+        ]
+    )
+    run = agent.plan("Hike?", mode="options", model="claude-opus-5-5", client=client)
+    refused, shown = run.tool_calls[1], run.tool_calls[2]
+    assert refused.is_error and "'47.0', '99.99'" in refused.result
+    assert not shown.is_error
