@@ -137,6 +137,42 @@ text for the rest. The choices become plain sentences that name the search filte
 the agent applies them exactly. By car, hikes must be loops back to the car, and the
 cards give directions instead of connections.
 
+## Ski tours
+
+In winter the page also plans ski tours. They come from swisstopo's ski touring routes,
+made with the Swiss Alpine Club: about 3000 described tours with their SAC grade
+(L easy, WS moderate, ZS fairly hard, S hard), climb and time up. `hike-ski` adds what
+the terrain and the authorities say about each one, ahead of time:
+
+- **Steep sections**: the track is sampled every 20 m against swisstopo's layer of slopes
+  of 30° and more (from swissALTI3D at 10 m, in the four classes the SLF recommends),
+  under the track and within 60 m above it, since a slope above can release onto the
+  track. Slopes narrower than about 30 m (stream banks, road cuts, thin rock bands) are
+  dropped. Checked against the grades of 120 tours, which say how steep a tour's key
+  passages are, most WS tours measure 30–40°, ZS 35–40° and S 35–50°: it errs on the
+  steep side. Where a track runs past a cliff the 10 m model cannot tell the track from
+  the slope, and the page says so.
+- **Aspect and height** of each steep section, from a 30 m terrain model, to compare with
+  the bulletin.
+- The canton, the SLF bulletin region, and the wildlife rest areas the track crosses.
+
+At question time `search_ski_tours` reads the SLF avalanche bulletin (`tools/avalanche.py`)
+for the region of each tour's top, and the code, not the model, checks each steep section:
+is it in the aspects and heights where the bulletin's problems are worst, and is it
+steeper than the rule of thumb taught in Swiss avalanche courses allows for the day's
+level (moderate: avoid over 40° there; considerable: over 35° there and over 40°
+anywhere; high: stay under 30°, out from under steeper slopes; very high: no tours).
+Tours within the rule come first; the model is told to show the others only when nothing
+else fits, and to say so. The card and the tour's page carry the same verdict whatever
+the model wrote.
+
+The tour's page draws the track in the slope colours over the slope layer, lists the
+steep sections against the bulletin, and turns the forecast into a time of day: first
+light, the hour it goes above 0 °C at the highest steep slope facing the sun, and
+whether the snow froze overnight. That matters for wet snow, which follows the day; for
+dry slabs it says that an early start does not help. Every page ends with a reminder to
+carry a transceiver, shovel and probe: it is a planning aid that cannot see the snow.
+
 ## Evaluation
 
 `hike-eval` runs the agent on the requests in `evals/cases/` (one TOML file each: a
@@ -271,6 +307,7 @@ helm install hikerli deploy/helm/hikerli    # then follow the printed steps to l
 - [x] Sign in with Keycloak: one free question, then an account
 - [x] Guardrails: cost limits per question, routes checked against tool results, CSP
 - [x] Guardrails: argument bounds, mountain warnings, abuse flags, network policies
+- [x] Ski tours: steep sections from the terrain, the SLF bulletin, the time of day
 - [ ] Google login
 - [x] A point riding the chosen connection on the map, on the timetable
 - [ ] Replay the journey: framing, camera, controls
@@ -283,6 +320,11 @@ helm install hikerli deploy/helm/hikerli    # then follow the printed steps to l
 - Article extracts: [Wikipedia](https://www.wikipedia.org), CC BY-SA 4.0
 - Train connections: [transport.opendata.ch](https://transport.opendata.ch)
 - Weather, snow and daylight: [Open-Meteo](https://open-meteo.com), CC BY 4.0
+- Ski touring routes (with the SAC), slope classes over 30°: © swisstopo, via
+  data.geo.admin.ch and wmts.geo.admin.ch; wildlife rest areas: © BAFU
+- Avalanche bulletin: [WSL Institute for Snow and Avalanche Research SLF](https://www.slf.ch),
+  CC BY 4.0
+- Terrain for aspects: Mapzen / AWS Terrain Tiles
 - Map tiles and hiking trail network: © [swisstopo](https://www.swisstopo.admin.ch), via
   wmts.geo.admin.ch and data.geo.admin.ch (swissTLM3D Wanderwege); place search and
   swissNAMES3D via api3.geo.admin.ch and data.geo.admin.ch
@@ -307,6 +349,7 @@ hike-ingest --limit 20             # a quick sample; drop --limit for all stages
 hike-network                       # the trail network for custom routes (190 MB download)
 hike-catalog                       # generated hikes (downloads place names and stops)
 hike-rail                          # the rail network, to draw trains along the tracks (25 MB)
+pip install -e ".[data]" && hike-ski   # ski tours: routes (20 MB) and map tiles, about an hour
 hike-route Lauterbrunnen Mürren Griesalp
 hike-route --loop --hours 5 Grindelwald
 hike-search "lake view, easy walk" --max-hours 4

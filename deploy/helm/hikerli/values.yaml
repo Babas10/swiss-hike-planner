@@ -109,4 +109,5 @@ egressFirewall:
     - api.open-meteo.com      # weather
     - api3.geo.admin.ch       # closures, places, heights
     - data.geo.admin.ch       # swisstopo data
+    - aws.slf.ch              # avalanche bulletin (ski tours)
   cidrs: []                 # extra destinations, e.g. the ingress VIP for Keycloak
