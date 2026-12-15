@@ -204,22 +204,37 @@ What the first run found, and what changed:
   reasons) goes in as text or through `esc()`, never as HTML. As a second line, every
   response carries a Content-Security-Policy (scripts only from the site and two pinned
   CDNs, no inline scripts, no framing), `nosniff`, a referrer policy and HSTS.
+- **Tool arguments within bounds**: the code refuses a call with too many places (8 for
+  a custom route, 5 via points), a loop over 10 hours, out-of-range heights or texts over
+  200 characters, before the tool runs. Every query of the web app gives up after 30 s
+  (`HIKE_STATEMENT_TIMEOUT_MS`), routing after 20 s.
+- **Mountain safety by code**: the option cards and the hike's page warn about
+  blue-white alpine trails, and about snow when a route goes above 1800 m from November
+  to May and no forecast covers the day yet. With a forecast, the page warns about
+  snow, fresh snow, gusts and heavy rain at the highest point. The model may still
+  suggest the route; the hiker sees the warning whatever it wrote.
+- **Abuse signals**: a question is flagged when the code refused one of its tool calls,
+  a limit stopped it, the model refused, or it ended without hike options. Flags become
+  Langfuse tags (`flag:refused_tool`, `flag:no_options`, ...) and a warning in the log,
+  and a visitor flagged 3 times in a day (`HIKE_FLAGS_PER_DAY`) is paused until the next.
+- **The network**: the database accepts only the app and opens no connections. The app
+  accepts only the OpenShift routers and reaches only the database, DNS, Langfuse and
+  HTTPS. On OpenShift, an egress firewall narrows HTTPS to the hosts the app needs (the
+  model, embeddings, timetables, weather, swisstopo, Keycloak): a hijacked run cannot
+  send anything anywhere else.
+- **Adversarial cases** in the evaluation: an off-topic request, a prompt leak, planted
+  words in a request, instructions hidden in a place name (they come back in a tool's
+  error text), a route id no search returned, and a beginner asking for a glacier in
+  January. The last one still fails: the model offered a 3000 m red-white route, which
+  the cards now flag; the prompt has to get better at it.
 
 Planned:
 
-- **Tool arguments within bounds**: cap the custom route's waypoints, the loop length and
-  the search radius in the tool schemas, and set a Postgres `statement_timeout`, so an
-  odd request cannot keep pgRouting busy for minutes.
-- **Mountain safety by code**: when a route goes above the forecast snow line or the
-  freezing level in winter, the page shows its own warning, whatever the model wrote.
-- **More adversarial cases**: instructions hidden in a place name or a route description
-  (indirect injection), a route id that no search returned, a beginner asking for an
-  alpine route in January; refusals tagged in Langfuse, so a spike shows.
 - **A screen before the agent** (only if the cases show the prompt alone lets too much
   through): a small model classifies the question as a hike request or not, before the
   agent and its tools run.
-- **Abuse signals**: count refusals and limit hits per account, and slow down or block
-  accounts that keep probing.
+- **The beginner in winter**: make the prompt keep beginners on yellow trails and low
+  routes in winter, until the case passes.
 
 ## Deployment
 
@@ -255,6 +270,7 @@ helm install hikerli deploy/helm/hikerli    # then follow the printed steps to l
 - [x] Trail closures, GPX export, shared links, SBB links, DE/FR/IT
 - [x] Sign in with Keycloak: one free question, then an account
 - [x] Guardrails: cost limits per question, routes checked against tool results, CSP
+- [x] Guardrails: argument bounds, mountain warnings, abuse flags, network policies
 - [ ] Google login
 - [x] A point riding the chosen connection on the map, on the timetable
 - [ ] Replay the journey: framing, camera, controls
