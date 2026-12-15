@@ -98,3 +98,13 @@ def test_scores_are_skipped_without_keys(monkeypatch):
     tracing._client.cache_clear()
     assert tracing.score("abc", "user-feedback", 1) is False
     assert tracing.NOOP.trace_id is None
+
+
+def test_flags_become_trace_tags():
+    class Span:
+        def set_attribute(self, key, value):
+            self.attribute = (key, value)
+
+    span = Span()
+    tracing.Observation(type("Obs", (), {"_otel_span": span})()).tag(["flag:no_options"])
+    assert span.attribute == ("langfuse.trace.tags", ["flag:no_options"])

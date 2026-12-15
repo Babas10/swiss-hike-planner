@@ -53,7 +53,9 @@ class Observation:
         if self._obs is None or not tags:
             return
         try:
-            self._obs.update_trace(tags=tags)
+            # Langfuse 5 has no update_trace; trace tags are this span attribute, merged
+            # with the ones propagate_attributes set (["web"]).
+            self._obs._otel_span.set_attribute("langfuse.trace.tags", tags)
         except Exception:
             log.warning("tracing failed", exc_info=True)
 
