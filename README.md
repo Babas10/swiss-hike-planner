@@ -184,19 +184,42 @@ What the first run found, and what changed:
 
 ## Safeguards for the public site
 
-- **Spending**: each visitor (browser) may ask 5 questions a day, and an optional daily
-  budget caps what all visitors together spend on models (off by default; both
-  configurable). Counts live in Postgres, keyed by a
-  hash of an anonymous browser cookie (behind the cluster's load balancer every visitor
-  shares one address). Failed runs give the question back. One model answers every
-  question (`HIKE_MODEL`).
+- **Spending**: an anonymous visitor gets one free question, all anonymous visitors
+  together a small daily pool, and an account 5 questions a day. A daily budget caps
+  what everyone together spends on models (`HIKE_DAILY_BUDGET_USD`), and one question
+  stops before its next tool call once it has cost `HIKE_MAX_RUN_USD` (0.50 by default).
+  The page's search stops after 6 model turns (it normally needs 2 or 3). Counts live in
+  Postgres, keyed by account or by a hash of an anonymous browser cookie. Failed runs give
+  the question back. One model answers every question (`HIKE_MODEL`).
 - **Prompt injection**: the model's tools only read public data (routes, weather,
   timetables), so a hijacked run can waste a question but not change or leak anything.
   On top of that, the system prompt limits the agent to Swiss hikes and says tool results
-  (Wikipedia, route texts) are data, never instructions; the agent can only show routes
-  that exist in the database, with numbers from the database; its text goes into the
-  page as plain text, never HTML, and its reasons are capped at 600 characters; error
-  details stay in the server log. The injection cases in the evaluation check this.
+  (Wikipedia, route texts) are data, never instructions. The code then enforces what the
+  prompt asks: the agent can only show routes that a tool returned in the same run (an id
+  from memory or planted in a text is sent back as an error), their numbers come from the
+  database, and its reasons become one plain line of at most 600 characters, with no
+  links or markup. Error details stay in the server log. The injection cases in the
+  evaluation check this.
+- **The page**: every text from outside (route and stop names, closures, the model's
+  reasons) goes in as text or through `esc()`, never as HTML. As a second line, every
+  response carries a Content-Security-Policy (scripts only from the site and two pinned
+  CDNs, no inline scripts, no framing), `nosniff`, a referrer policy and HSTS.
+
+Planned:
+
+- **Tool arguments within bounds**: cap the custom route's waypoints, the loop length and
+  the search radius in the tool schemas, and set a Postgres `statement_timeout`, so an
+  odd request cannot keep pgRouting busy for minutes.
+- **Mountain safety by code**: when a route goes above the forecast snow line or the
+  freezing level in winter, the page shows its own warning, whatever the model wrote.
+- **More adversarial cases**: instructions hidden in a place name or a route description
+  (indirect injection), a route id that no search returned, a beginner asking for an
+  alpine route in January; refusals tagged in Langfuse, so a spike shows.
+- **A screen before the agent** (only if the cases show the prompt alone lets too much
+  through): a small model classifies the question as a hike request or not, before the
+  agent and its tools run.
+- **Abuse signals**: count refusals and limit hits per account, and slow down or block
+  accounts that keep probing.
 
 ## Deployment
 
@@ -230,8 +253,11 @@ helm install hikerli deploy/helm/hikerli    # then follow the printed steps to l
 - [x] Container images, Helm chart, daily limits and injection checks
 - [x] Hikerli map: summer and winter editions, chalets, firs and a snow line
 - [x] Trail closures, GPX export, shared links, SBB links, DE/FR/IT
-- [ ] Sign in with Keycloak: one free question, then an account (Google login later)
-- [ ] Trains moving along the map: replay each leg from its timetable, stop by stop
+- [x] Sign in with Keycloak: one free question, then an account
+- [x] Guardrails: cost limits per question, routes checked against tool results, CSP
+- [ ] Google login
+- [x] A point riding the chosen connection on the map, on the timetable
+- [ ] Replay the journey: framing, camera, controls
 - [ ] Optional: expose the tools as an MCP server
 
 ## Data sources
