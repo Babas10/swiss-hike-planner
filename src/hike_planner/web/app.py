@@ -303,7 +303,9 @@ async def options(request: OptionsRequest, http: Request) -> StreamingResponse:
         loop.call_soon_threadsafe(events.put_nowait, (event, data))
 
     def on_result(name: str, output, is_error: bool) -> None:
-        if not is_error and output.data is not None:
+        if is_error:  # the error text only, never the question
+            log.warning("tool failed %s", json.dumps({"tool": name, "error": output.text[:300]}))
+        elif output.data is not None:
             emit("options" if name == "present_options" else "routes", output.data)
 
     def work() -> None:
