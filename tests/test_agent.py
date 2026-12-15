@@ -136,6 +136,7 @@ def test_tool_data_is_kept_for_the_web_page(fake_tools):
     # Options mode only offers the search and present tools.
     assert [t["name"] for t in client.requests[0]["tools"]] == [
         "search_routes",
+        "search_ski_tours",
         "plan_custom_route",
         "plan_loop",
         "present_options",
@@ -208,7 +209,7 @@ def test_openrouter_loop_runs_tools_and_reports_cost(fake_tools, openrouter):
     first = sent[0]
     assert first["messages"][0]["role"] == "system"
     assert {t["function"]["name"] for t in first["tools"]} == {
-        "search_routes",
+        "search_routes", "search_ski_tours",
         "plan_custom_route", "plan_loop", "get_forecast", "find_connections",
     }  # fmt: skip
     tool_messages = [m for m in sent[1]["messages"] if m["role"] == "tool"]

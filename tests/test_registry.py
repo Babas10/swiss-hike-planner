@@ -98,3 +98,13 @@ def test_tool_arguments_out_of_bounds_are_refused_before_the_tool_runs(monkeypat
     assert (
         registry.out_of_bounds({"hours": 4, "via": ["Oeschinensee"], "start": "Kandersteg"}) is None
     )
+
+
+def test_empty_place_fields_spelled_out_by_the_model_mean_empty():
+    assert [registry._blank(x) for x in ('""', "null", " None ", "''", "Davos")] == [
+        "",
+        "",
+        "",
+        "",
+        "Davos",
+    ]

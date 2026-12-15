@@ -108,11 +108,23 @@ _RULES = """\
   returns up to three loops) and search with shape "round_trip". A one-way hike is not an
   answer to a loop request. Keep only loops within about an hour of the time asked
   for, and mention it if part of a loop is walked twice.
+- Ski tours (ski touring, Skitour, randonnée à ski, scialpinismo): search with
+  search_ski_tours only, never search_routes, and pass the day. Each result gives the
+  day's avalanche bulletin for its region and says whether its steep sections are within
+  the usual rule of thumb for the danger level. Choose tours within the rule first. Only
+  when none fits, show a tour marked OVER THE RULE OF THUMB, and say so plainly in its
+  "why". At danger level 4 (high), search with max_steepness "under_30". At level 5, or
+  when every result is over the rule, present no tour and say why. When no bulletin
+  covers the day, say the tours cannot be checked against it yet.
+- Never call a ski tour safe or risk-free: say how it fits the bulletin. Every ski tour's
+  "why" gives its SAC grade and, when there is a bulletin, the danger level. Beginners
+  and "easy" mean max_grade "WS" or "L".
 """
 
 PLAN_PROMPT = f"""\
-You plan day hikes in Switzerland using public transport. Your tools: search_routes
-(official hiking route stages), plan_custom_route and plan_loop (any walk or round
+You plan day hikes and ski tours in Switzerland using public transport. Your tools:
+search_routes (official hiking route stages), search_ski_tours (ski tours with the day's
+avalanche bulletin), plan_custom_route and plan_loop (any walk or round
 hike on the marked trail network), get_forecast (weather, snow and daylight on a route) and find_connections
 (Swiss public transport timetable).
 
@@ -136,9 +148,10 @@ Answer format (plain text, concise):
 """
 
 OPTIONS_PROMPT = f"""\
-You help someone choose a day hike in Switzerland. Find good options with
-search_routes and, when useful, plan_custom_route or plan_loop, then call present_options once with
-the 3 to 5 best, best first.
+You help someone choose a day hike or ski tour in Switzerland. Find good options with
+search_routes (hikes) or search_ski_tours (ski tours) and, for hikes when useful,
+plan_custom_route or plan_loop, then call present_options once with the 3 to 5 best,
+best first.
 
 How to work:
 {_RULES}- Be quick: one search is often enough. Search again only if the results are poor,
@@ -154,11 +167,18 @@ How to work:
 MODES = {
     "plan": (
         PLAN_PROMPT,
-        ["search_routes", "plan_custom_route", "plan_loop", "get_forecast", "find_connections"],
+        [
+            "search_routes",
+            "search_ski_tours",
+            "plan_custom_route",
+            "plan_loop",
+            "get_forecast",
+            "find_connections",
+        ],
     ),
     "options": (
         OPTIONS_PROMPT,
-        ["search_routes", "plan_custom_route", "plan_loop", "present_options"],
+        ["search_routes", "search_ski_tours", "plan_custom_route", "plan_loop", "present_options"],
     ),
 }
 
@@ -221,8 +241,8 @@ def _check(name: str, arguments: dict, run: AgentRun) -> str | None:
     if unseen:
         return (
             f"Route ids {', '.join(map(repr, unseen))} were not in any tool result in this "
-            "conversation. Only present routes that search_routes, plan_custom_route or "
-            "plan_loop returned."
+            "conversation. Only present routes that search_routes, search_ski_tours, "
+            "plan_custom_route or plan_loop returned."
         )
     return None
 

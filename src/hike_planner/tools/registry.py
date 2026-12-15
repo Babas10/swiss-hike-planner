@@ -15,8 +15,8 @@ from datetime import date, time
 
 from hike_planner import geo, safety
 from hike_planner.network import route as network
-from hike_planner.rag import search, store
-from hike_planner.tools import trains, weather
+from hike_planner.rag import embed, search, store
+from hike_planner.tools import avalanche, trains, weather
 
 
 class ToolError(Exception):
@@ -59,10 +59,14 @@ def route_summary(row: dict) -> dict:
         "id", "title", "canton", "distance_km", "ascent_m", "descent_m", "max_alt_m",
         "hiking_time_min", "start_lat", "start_lon", "end_lat", "end_lon", "source_url",
     )  # fmt: skip
-    return {key: row[key] for key in keys} | {
+    summary = {key: row[key] for key in keys} | {
         "custom": bool(row.get("custom") or row.get("generated")),
         "trails": row.get("trails"),
     }
+    if row.get("kind") == "ski":
+        ski = ("grade", "ascent_min", "steep_m", "max_class", "summit", "region")
+        summary |= {"kind": "ski", "ski": {key: row[key] for key in ski}}
+    return summary
 
 
 def _stop_name(lat: float, lon: float) -> str:
@@ -190,6 +194,110 @@ def _travel_fields(origin: str | None, minutes: int | None) -> dict:
     return {"travel_from": origin, "travel_min": minutes} if origin and minutes else {}
 
 
+# The SAC grades a hiker may ask for, as upper limits: "WS" allows L and WS (with + and -).
+MAX_GRADES = {"L": 0.3, "WS": 1.3, "ZS": 2.3, "S": 3.3, "any": None}
+# "Stay under 30°" and friends, as the steepest class allowed on the track (see terrain.py).
+MAX_STEEP = {"under_30": 0, "under_35": 1, "under_40": 2, "any": None}
+MIN_WITHIN_RULE = 2  # with fewer, the tools also show tours over the rule, marked as such
+VERDICT_ORDER = {"within_rule": 0, "no_bulletin": 1, "over_limit": 2, "no_tours": 3}
+
+
+def search_ski_tours(
+    query: str,
+    day: str = "",
+    max_grade: str = "any",
+    max_steepness: str = "any",
+    max_ascent_m: int = 0,
+    min_ascent_m: int = 0,
+    cantons: list[str] | None = None,
+    start_near: str = "",
+    travel_from: str = "",
+    max_travel_hours: float = 0,
+    limit: int = 5,
+) -> ToolOutput:
+    # Empty or 0 means "no limit": strict mode allows few nullable parameters per request.
+    # Models sometimes spell "empty" out: "null", '""'.
+    start_near, travel_from, day = _blank(start_near), _blank(travel_from), _blank(day)
+    try:
+        start_point = _lat_lon(start_near) if start_near else None
+    except network.RouteError as exc:
+        raise ToolError(str(exc)) from exc
+    the_day = _date(day) if day else None
+    filters = store.SkiFilters(
+        max_grade_rank=MAX_GRADES[max_grade],
+        max_class_on_track=MAX_STEEP[max_steepness],
+        max_ascent_m=max_ascent_m or None,
+        min_ascent_m=min_ascent_m or None,
+        cantons=cantons or None,
+        start_near=start_point,
+    )
+    limit = max(1, min(limit or 5, 8))
+    travel_limit = round(max_travel_hours * 60) if travel_from and max_travel_hours else None
+    with store.connect() as conn:
+        rows = store.search_ski_tours(
+            conn,
+            embed.embed_query(query),
+            filters,
+            TRAVEL_CANDIDATES if travel_limit else limit * 2,
+        )
+    travel = _travel_times(travel_from, rows) if travel_from and rows else {}
+    if travel_limit:
+        rows = [r for r in rows if travel[r["id"]] is not None and travel[r["id"]] <= travel_limit]
+    if not rows:
+        return ToolOutput("No ski tour matches these filters. Try relaxing them.", {"routes": []})
+    # The day's bulletin for each tour; tours within the rule of thumb come first.
+    assessed = [(r, safety.ski_assessment(r, the_day)) for r in rows]
+    assessed.sort(key=lambda pair: VERDICT_ORDER[pair[1].verdict])
+    # Enough tours within the rule: the others are not offered at all (code, not the model,
+    # keeps a steep tour off the page when a gentler one fits).
+    within = [pair for pair in assessed if pair[1].verdict == "within_rule"]
+    if len(within) >= MIN_WITHIN_RULE:
+        assessed = within
+    assessed = assessed[:limit]
+    blocks = []
+    for r, assessment in assessed:
+        lines = [
+            f"[{r['id']}] {r['title']} (canton {r['canton'] or 'n/a'})",
+            (
+                f"  SAC grade {r['grade']}, summit {r['max_alt_m']} m, +{r['ascent_m']} m from "
+                f"{r['start_alt_m']} m, about {hours_minutes(r['ascent_min'])} up and "
+                f"{hours_minutes(r['hiking_time_min'])} up and down, {r['distance_km']} km up"
+            ),
+            f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
+            f"  Steep (terrain estimate): {steep_text(r)}",
+        ]
+        if travel_from:
+            lines.append(f"  {_travel_text(travel_from, travel.get(r['id']))}")
+        lines.append(assessment.text())
+        if r.get("wildlife"):
+            lines.append("  Wildlife rest areas: " + ", ".join(a["name"] for a in r["wildlife"]))
+        blocks.append("\n".join(lines))
+    routes = [
+        route_summary(r) | _travel_fields(travel_from, travel.get(r["id"])) for r, _ in assessed
+    ]
+    return ToolOutput("\n\n".join(blocks), {"routes": routes})
+
+
+def _blank(text: str | None) -> str:
+    text = (text or "").strip()
+    return "" if text.strip("\"'").casefold() in {"", "null", "none", "any"} else text
+
+
+def steep_text(r: dict) -> str:
+    """'about 600 m of the way up on 30° and more, up to 40-45°, facing N, NE'."""
+    if not r["steep_m"] and not r["max_class"]:
+        return "the way up stays on slopes under 30°"
+    aspects = sorted({s["aspect"] for s in r["sections"] if s.get("aspect")})
+    text = f"about {r['steep_m']} m of the way up on 30° and more" + (
+        f", up to {avalanche.CLASS_DEGREES[r['max_class_on_track']]}"
+        if r["max_class_on_track"]
+        else ""
+    )
+    if r["max_class"] > r["max_class_on_track"]:
+        text += f"; slopes up to {avalanche.CLASS_DEGREES[r['max_class']]} above the track"
+    return text + (f"; facing {', '.join(aspects)}" if aspects else "")
+
+
 def plan_custom_route(places: list[str], max_trail: str) -> ToolOutput:
     try:
         route = network.plan(places, max_trail)
@@ -309,6 +417,7 @@ def _time(value: str) -> time:
 
 HANDLERS: dict[str, Callable[..., str | ToolOutput]] = {
     "search_routes": search_routes,
+    "search_ski_tours": search_ski_tours,
     "get_forecast": get_forecast,
     "find_connections": find_connections,
     "plan_custom_route": plan_custom_route,
@@ -412,6 +521,79 @@ TOOLS = [
                 "start_near",
                 "end_near",
                 "min_altitude_m",
+            ],
+            "additionalProperties": False,
+        },
+        "strict": True,
+    },
+    {
+        "name": "search_ski_tours",
+        "description": (
+            "Search Swiss ski tours (about 3000, from swisstopo and the Swiss Alpine Club) by "
+            "meaning, with hard limits. For each tour: SAC grade, summit, climb and time up, "
+            "the nearest stop at the start, its steep sections (30° and more, from the "
+            "terrain), and, for the day, the SLF avalanche bulletin of its region with "
+            "whether the steep sections are within the usual rule of thumb for the danger "
+            "level. Tours within the rule come first. Use it for ski touring, never "
+            "search_routes."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "What the skier wants, e.g. 'quiet summit near Davos'.",
+                },
+                "day": {
+                    "type": "string",
+                    "description": "The tour date as YYYY-MM-DD, for the avalanche bulletin.",
+                },
+                "max_grade": {
+                    "type": "string",
+                    "enum": ["L", "WS", "ZS", "S", "any"],
+                    "description": (
+                        "Hardest SAC grade allowed: L (easy), WS (moderate), ZS (fairly hard), "
+                        "S (hard). Beginners: L or WS."
+                    ),
+                },
+                "max_steepness": {
+                    "type": "string",
+                    "enum": ["under_30", "under_35", "under_40", "any"],
+                    "description": "Steepest slope allowed on the way up.",
+                },
+                "max_ascent_m": {"type": "integer", "description": "Max climb in metres, 0: none."},
+                "min_ascent_m": {"type": "integer", "description": "Min climb in metres, 0: none."},
+                "cantons": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Two-letter canton codes, e.g. ['GR']; empty: anywhere.",
+                },
+                "start_near": {
+                    "type": "string",
+                    "description": "Only tours starting within 10 km of this place; empty: anywhere.",
+                },
+                "travel_from": {
+                    "type": "string",
+                    "description": "Where the skier travels from (adds public transport times), or empty.",
+                },
+                "max_travel_hours": {
+                    "type": "number",
+                    "description": "Drop tours further than this from travel_from; 0: no limit.",
+                },
+                "limit": {"type": "integer", "description": "Number of results, 1 to 8."},
+            },
+            "required": [
+                "query",
+                "day",
+                "max_grade",
+                "max_steepness",
+                "max_ascent_m",
+                "min_ascent_m",
+                "cantons",
+                "start_near",
+                "travel_from",
+                "max_travel_hours",
+                "limit",
             ],
             "additionalProperties": False,
         },
@@ -534,8 +716,8 @@ TOOLS = [
     {
         "name": "present_options",
         "description": (
-            "Show your chosen hike options to the hiker as cards, best first. Call it once, "
-            "after searching. Only use route ids returned by search_routes."
+            "Show your chosen hike or ski tour options as cards, best first. Call it once, "
+            "after searching. Only use ids returned by a search or planning tool."
         ),
         "input_schema": {
             "type": "object",
