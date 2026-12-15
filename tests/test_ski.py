@@ -255,3 +255,12 @@ def test_the_warming_is_taken_at_the_highest_steep_sunny_slope():
 def test_a_route_without_a_time_gets_the_sac_estimate():
     # 4 km and 800 m up: 4 + 8 = 12 effort kilometres, 3 hours at 4 an hour.
     assert tours.uphill_minutes(4.0, 800) == 180
+
+
+def test_a_region_without_a_rating_has_no_bulletin(tmp_path, monkeypatch):
+    feature = _bulletin_feature("considerable", [WIND_SLAB_NORTH])
+    feature["properties"] = {"fill": None, "regions": [{"regionID": "CH-6131", "name": "Lugano"}]}
+    path = tmp_path / "bulletin.json"
+    path.write_text(json.dumps({"type": "FeatureCollection", "features": [feature]}))
+    monkeypatch.setenv(avalanche.FIXTURE_ENV, str(path))
+    assert avalanche.for_point(46.6, 8.0, date(2027, 1, 15)) is None

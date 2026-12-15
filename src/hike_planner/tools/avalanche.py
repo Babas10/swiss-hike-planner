@@ -20,6 +20,7 @@ It is a planning aid. It cannot see the snow, and the page and the model say so.
 from __future__ import annotations
 
 import json
+import logging
 import os
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
@@ -27,6 +28,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from hike_planner.http import cached_json
+
+log = logging.getLogger(__name__)
 
 URL = "https://aws.slf.ch/api/bulletin/caaml/{lang}/geojson"
 PAGE = "https://www.slf.ch/en/avalanche-bulletin-and-snow-situation/"
@@ -187,7 +190,14 @@ def for_point(lat: float, lon: float, day: date | None = None) -> Bulletin | Non
     noon = datetime.combine(day or date.today(), time(12), ZONE)
     for feature in _features():
         if feature.get("geometry") and _contains(feature["geometry"], lat, lon):
-            bulletin = parse(feature["properties"])
+            properties = feature["properties"]
+            if "validTime" not in properties:  # a region the SLF gives no rating today
+                return None
+            try:
+                bulletin = parse(properties)
+            except (KeyError, TypeError, ValueError):  # a format change must not stop the search
+                log.warning("unreadable avalanche bulletin at %.3f, %.3f", lat, lon, exc_info=True)
+                return None
             return bulletin if bulletin.valid_from <= noon < bulletin.valid_to else None
     return None
 
@@ -242,8 +252,9 @@ class Assessment:
         """What the model reads about this tour on this day."""
         if self.bulletin is None:
             return (
-                "  Avalanche bulletin: none covers this day yet (it is published at 17:00 the "
-                "day before). The steep sections below cannot be judged against it."
+                "  Avalanche bulletin: none covers this day and place yet (it is published at "
+                "17:00 the day before; regions with too little snow get no rating). The steep "
+                "sections below cannot be judged against it."
             )
         b = self.bulletin
         lines = [f"  Avalanche danger {b.level_text} in {b.region}."]
