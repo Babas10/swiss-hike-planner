@@ -14,10 +14,11 @@ const WMTS = "https://wmts.geo.admin.ch/1.0.0";
 const map = L.map("map", { zoomControl: true, minZoom: 6, maxZoom: 18 }).setView([46.8, 8.23], 8);
 // swisstopo draws its tiles for high-density screens: detectRetina loads the next zoom
 // level at half size there, so labels have a normal size.
-const swisstopo = (layer, ext, options = {}) => L.tileLayer(
-  `${WMTS}/ch.swisstopo.${layer}/default/current/3857/{z}/{x}/{y}.${ext}`,
+const geoTiles = (id, ext, options = {}) => L.tileLayer(
+  `${WMTS}/${id}/default/current/3857/{z}/{x}/{y}.${ext}`,
   { maxZoom: 18, detectRetina: true, attribution: '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>', ...options },
 );
+const swisstopo = (layer, ext, options = {}) => geoTiles(`ch.swisstopo.${layer}`, ext, options);
 // Plain: the national map in light grey, so the hike and the trains stand out; the
 // marked trails only once zoomed in. Detailed: the colour map with every trail.
 const BASEMAPS = {
@@ -43,7 +44,18 @@ try {
 } catch { /* the default */ }
 const choices = { [t("Plain map")]: BASEMAPS.plain, [t("Detailed map")]: BASEMAPS.detailed };
 if (WEBGL) choices[t("Hikerli map")] = BASEMAPS.hikerli;
-L.control.layers(choices, null, { position: "topright" }).addTo(map);
+// For ski touring: the slopes of 30° and more in the SLF's classes (shown with a ski tour),
+// the ski routes, and the wildlife rest areas to keep out of.
+const OVERLAYS = {
+  slopes: geoTiles("ch.swisstopo.hangneigung-ueber_30", "png", { opacity: 0.5, maxNativeZoom: 17, className: "slope-tiles" }),
+  skiRoutes: geoTiles("ch.swisstopo-karto.skitouren", "png", { opacity: 0.8, minZoom: 10 }),
+  wildlife: geoTiles("ch.bafu.wrz-wildruhezonen_portal", "png", { opacity: 0.6, attribution: "&copy; BAFU" }),
+};
+L.control.layers(choices, {
+  [t("Slopes over 30°")]: OVERLAYS.slopes,
+  [t("Ski routes")]: OVERLAYS.skiRoutes,
+  [t("Wildlife rest areas")]: OVERLAYS.wildlife,
+}, { position: "topright" }).addTo(map);
 map.on("baselayerchange", (e) => {
   const name = Object.keys(BASEMAPS).find((k) => BASEMAPS[k] === e.layer);
   try { localStorage.setItem("hikerli.map", name); } catch { /* not remembered */ }
@@ -188,10 +200,21 @@ $("day").min = new Date().toISOString().slice(0, 10);
 $("day").addEventListener("change", mapSeason);
 
 const picked = (name) => document.querySelector(`input[name="${name}"]:checked`).value;
+const SKI_PLACEHOLDER = "Anything else? e.g. a quiet summit, powder on north slopes, near Davos";
+function showActivity() {
+  const ski = picked("activity") === "ski";
+  document.body.classList.toggle("ski", ski);
+  const box = $("question");
+  box.dataset.hikePlaceholder ??= box.placeholder; // already translated by translatePage
+  box.placeholder = ski ? t(SKI_PLACEHOLDER) : box.dataset.hikePlaceholder;
+}
+document.querySelectorAll('input[name="activity"]').forEach((input) => input.addEventListener("change", showActivity));
+showActivity(); // the browser may restore the choice on reload
 
 // The form's choices become a precise request: the agent maps each sentence onto its
 // search filters (travel_from, max_travel_hours, cantons, ascent, walking time).
 function composeQuestion() {
+  if (picked("activity") === "ski") return composeSkiQuestion();
   const from = $("from").value.trim();
   const reach = $("reach").value;
   const day = $("day").value;
@@ -213,6 +236,30 @@ function composeQuestion() {
   }[picked("level")]);
   const hours = { short: "under 2 hours", half: "2 to 4 hours", long: "4 to 6 hours" }[picked("hours")];
   if (hours) parts.push(`Walking time ${hours}.`);
+  const extra = $("question").value.trim();
+  if (extra) parts.push(`Other wishes: "${extra}"`);
+  if (LANG !== "en") parts.push(`Write the answer and each option's reason in ${LANG_NAMES[LANG]}.`);
+  return parts.join(" ");
+}
+// A ski tour: up and down the same way, so a car or a stop at the start both work.
+function composeSkiQuestion() {
+  const from = $("from").value.trim();
+  const reach = $("reach").value;
+  const day = $("day").value;
+  const parts = [`A ski tour on ${formatDay(day)} (${day}): search with search_ski_tours, day "${day}".`];
+  if (picked("travel") === "car") {
+    parts.push(`Going by car from ${from}, parking at the start.`);
+    if (reach) parts.push(`Keep the start within about ${reach} h drive of ${from}; as a stand-in use travel_from "${from}" with max_travel_hours ${+reach * 1.5}.`);
+  } else {
+    parts.push(`Going by public transport from ${from}, so the tour must start near a stop.`);
+    if (reach) parts.push(`The start must be at most ${reach} h by public transport from ${from} (travel_from "${from}", max_travel_hours ${reach}).`);
+  }
+  if ($("canton").value) parts.push(`Only in canton ${$("canton").value}.`);
+  parts.push({
+    easy: 'Easy: SAC grade L or WS (max_grade "WS"), at most 800 m of climbing.',
+    medium: 'Medium: up to SAC grade ZS (max_grade "ZS"), 700 to 1300 m of climbing.',
+    hard: 'Hard: up to SAC grade S (max_grade "S"), more than 1200 m of climbing.',
+  }[picked("level")]);
   const extra = $("question").value.trim();
   if (extra) parts.push(`Other wishes: "${extra}"`);
   if (LANG !== "en") parts.push(`Write the answer and each option's reason in ${LANG_NAMES[LANG]}.`);
@@ -373,6 +420,7 @@ async function streamEvents(url, body, onEvent) {
 function handleEvent(name, data) {
   if (name === "tool") {
     if (data.name === "search_routes") setStatus(t("Searching routes: “{q}”", { q: data.arguments.query }), true);
+    else if (data.name === "search_ski_tours") setStatus(t("Searching ski tours and the avalanche bulletin: “{q}”", { q: data.arguments.query }), true);
     else if (data.name === "plan_custom_route") setStatus(t("Routing on the trail network: {places}", { places: data.arguments.places.join(" → ") }), true);
     else if (data.name === "plan_loop") setStatus(data.arguments.hours
       ? t("Building a loop from {start} (about {h} h)", { start: data.arguments.start, h: data.arguments.hours })
@@ -456,8 +504,9 @@ function renderSummary() {
   const f = state.form || readForm();
   const short = shortDay(state.day || f.day);
   $("summary-text").innerHTML = [
+    f.activity === "ski" ? t("Ski tour") : "",
     `<b>${esc(f.from)}</b>${f.travel === "car" ? ` ${t("by car")}` : ""}`, esc(short), levelName(f.level),
-    hoursName(f.hours), f.question?.trim() ? `“${esc(f.question.trim())}”` : "",
+    f.activity === "ski" ? "" : hoursName(f.hours), f.question?.trim() ? `“${esc(f.question.trim())}”` : "",
   ].filter(Boolean).join(" · ");
   mapSeason(); // the day may have changed
 }
@@ -504,12 +553,25 @@ function renderCards() {
 }
 
 function statsHtml(r) {
+  if (r.kind === "ski") return skiStatsHtml(r);
   return `<span><b>${r.distance_km}</b> km</span>` +
     `<span><b>+${r.ascent_m}</b> m / <b>−${r.descent_m}</b> m</span>` +
     `<span>⏱ <b>${duration(r.hiking_time_min)}</b></span>` +
     `<span>${t("highest")} <b>${r.max_alt_m}</b> m</span>` +
     (r.travel_min ? `<span title="${t("Public transport, Saturday morning")}"><b>${duration(r.travel_min)}</b> ${t("from {place}", { place: esc(r.travel_from) })}</span>` : "") +
     trailsHtml(r.trails);
+}
+
+// A ski tour: its SAC grade, the climb and time up, the top, and how much of the way up is steep.
+function skiStatsHtml(r) {
+  const k = r.ski;
+  return `<span class="grade" title="${t("SAC ski grade: L easy, WS moderate, ZS fairly hard, S hard")}">${esc(k.grade)}</span>` +
+    `<span><b>+${r.ascent_m}</b> m</span>` +
+    `<span title="${t("Time up")}">↑ <b>${duration(k.ascent_min)}</b></span>` +
+    `<span>${t("top")} <b>${r.max_alt_m}</b> m</span>` +
+    (k.steep_m ? `<span class="steep" title="${t("Way up on slopes of 30° and more (terrain estimate)")}"><b>${k.steep_m}</b> m ≥ 30°</span>`
+      : `<span class="steep none">${t("under 30°")}</span>`) +
+    (r.travel_min ? `<span title="${t("Public transport, Saturday morning")}"><b>${duration(r.travel_min)}</b> ${t("from {place}", { place: esc(r.travel_from) })}</span>` : "");
 }
 
 // Only the harder trail types are shown: yellow is the default.
@@ -555,7 +617,8 @@ function renderTabs() {
   const tab = (view, inner, closable) => `<span class="tab ${state.view === view ? "on" : ""}">
       <button type="button" role="tab" class="tab-open" data-view="${esc(view)}" aria-selected="${state.view === view}">${inner}</button>
       ${closable ? `<button type="button" class="tab-close" data-close="${esc(view)}" aria-label="${t("Close")}">×</button>` : ""}</span>`;
-  nav.innerHTML = tab("list", `${t("Hikes")} <span class="tab-count">${state.routes.length}</span>`, false) +
+  const listName = state.routes.length && state.routes.every((r) => r.kind === "ski") ? t("Ski tours") : t("Hikes");
+  nav.innerHTML = tab("list", `${listName} <span class="tab-count">${state.routes.length}</span>`, false) +
     state.tabs.map((id) => tab(id, `<span class="tab-num">${routeNumber(id)}</span><span class="tab-title" title="${esc(routeById(id)?.title || id)}">${esc(shortTitle(routeById(id)?.title || id))}</span>`, true)).join("");
   nav.querySelectorAll(".tab-open").forEach((b) => b.addEventListener("click", () => {
     state.view = b.dataset.view;
@@ -602,7 +665,7 @@ function renderHike(view, d) {
     ? `<p class="weather">${esc(weatherText(d.forecast))}</p>`
     : `<p class="trip-note">${t("No forecast for this day: forecasts cover today to about two weeks ahead.")}</p>`;
   const official = /^https:\/\//.test(d.source_url || "")
-    ? `<a class="secondary" href="${esc(d.source_url)}" target="_blank" rel="noopener">${t("Official route ↗")}</a>`
+    ? `<a class="secondary" href="${esc(d.source_url)}" target="_blank" rel="noopener">${t(d.kind === "ski" ? "SAC route ↗" : "Official route ↗")}</a>`
     : `<span class="trip-note">${t("Built on the marked trail network")}</span>`;
   view.innerHTML = `
     <header class="hike-head">
@@ -627,6 +690,7 @@ function renderHike(view, d) {
         <input class="leave" type="time" required value="${state.trips[d.id]?.time || state.leave || "08:00"}" aria-label="${t("Leave after")}"></p>
       <div class="trip"></div>`}
     </section>
+    ${d.kind === "ski" ? avalancheHtml(d) : ""}
     <section class="hike-section">
       <h3>${state.day ? t("Weather on {day}", { day: formatDay(state.day) }) : t("Weather")}</h3>
       ${weather}
@@ -648,6 +712,51 @@ function renderHike(view, d) {
   mapSeason(); // its forecast moves the snow line
 }
 
+// ---------- ski tours: the bulletin, the steep sections, the slope colours ----------
+
+const DANGER_NAMES = { 1: "low", 2: "moderate", 3: "considerable", 4: "high", 5: "very high" };
+const PROBLEMS = {
+  new_snow: "New snow", wind_slab: "Wind slab", persistent_weak_layers: "Persistent weak layers",
+  wet_snow: "Wet snow", gliding_snow: "Gliding snow", no_distinct_avalanche_problem: "No distinct avalanche problem",
+  favourable_situation: "Favourable situation",
+};
+// The SLF's classes, in the colours of swisstopo's slope layer (on the map too).
+const SLOPE_CLASSES = { 1: ["30–35°", "#f2e50a"], 2: ["35–40°", "#f46f24"], 3: ["40–45°", "#de055b"], 4: ["45–50°", "#c889bb"], 5: ["> 50°", "#4b4b4b"] };
+const SKI_LINE = "#1f5fbf";
+const SLF_URL = { en: "https://www.slf.ch/en/avalanche-bulletin-and-snow-situation/", de: "https://www.slf.ch/de/lawinenbulletin-und-schneesituation/", fr: "https://www.slf.ch/fr/bulletin-davalanches-et-situation-nivologique/", it: "https://www.slf.ch/it/bollettino-valanghe-e-situazione-nivologica/" };
+
+function avalancheHtml(d) {
+  const b = d.avalanche;
+  const until = b ? new Date(b.valid_to).toLocaleString(LOCALE, { weekday: "short", hour: "2-digit", minute: "2-digit" }) : "";
+  const bulletin = b
+    ? `<p class="danger-line"><span class="danger danger-${b.level}">${b.level}${esc(b.subdivision)}</span>
+        <b>${t(DANGER_NAMES[b.level] || "no rating")}</b> · ${esc(b.region)} · ${t("valid until {t}", { t: esc(until) })}</p>
+       <ul class="problems">${b.problems.map((p) => `<li><b>${t(PROBLEMS[p.kind] || p.kind)}</b>: ${problemWhere(p)}</li>`).join("")}</ul>`
+    : `<p class="trip-note warn">${t("No avalanche bulletin covers this day yet: it comes out at 17:00 the day before.")}</p>`;
+  const sections = (d.sections || []).map((s) => `<li class="${s.over_limit ? "over" : s.in_core ? "core" : ""}">
+      <i class="swatch-slope" style="background:${SLOPE_CLASSES[s.steepest][1]}"></i>
+      km ${s.from_km.toFixed(1)}–${s.to_km.toFixed(1)} · <b>${SLOPE_CLASSES[s.steepest][0]}</b> ${t(s.on_track ? "on the track" : "above the track")}
+      ${s.aspect ? `· ${t("facing {a}", { a: t(s.aspect) })}` : ""} · ${s.min_alt_m}–${s.max_alt_m} m
+      ${s.over_limit ? `<span class="flag over">${t("over the rule of thumb")}</span>` : s.in_core ? `<span class="flag core">${t("in the bulletin's aspects and heights")}</span>` : ""}
+    </li>`).join("");
+  return `<section class="hike-section avalanche">
+      <h3>${t("Avalanches")}</h3>
+      ${bulletin}
+      <h4>${t("Steep sections on the way up")}</h4>
+      ${sections ? `<ul class="sections">${sections}</ul>` : `<p class="trip-note">${t("The way up stays on slopes under 30°.")}</p>`}
+      <p class="trip-note">${t("Slopes from swisstopo's 10 m terrain model; where the track meets a cliff or a gully the model cannot tell the track from the slope. The rule of thumb: at moderate danger avoid slopes over 40° in the aspects and heights the bulletin names, at considerable over 35° there and over 40° anywhere, at high stay under 30°.")}</p>
+      <p class="credit"><a href="${SLF_URL[LANG] || SLF_URL.en}" target="_blank" rel="noopener">${t("Avalanche bulletin: WSL Institute for Snow and Avalanche Research SLF ↗")}</a></p>
+    </section>`;
+}
+
+function problemWhere(p) {
+  const parts = [p.aspects.length ? p.aspects.map((a) => t(a)).join(", ") : t("all aspects")];
+  if (p.lower_m != null) parts.push(t("above {m} m", { m: p.lower_m }));
+  if (p.upper_m != null) parts.push(t("below {m} m", { m: p.upper_m }));
+  if (p.period !== "all_day") parts.push(t(p.period === "later" ? "later in the day" : "earlier in the day"));
+  return parts.join(", ");
+}
+
 // Warnings first: closed or diverted trails on the route, then snow, wind and rain.
 function alertsHtml(d) {
   const closures = (d.closures || []).map((c) => `<details class="alert warn">
@@ -667,9 +776,21 @@ const ALERT_TEXTS = {
   wet: "Wet day: about {mm} mm of rain or snow expected.",
   alpine: "About {km} km of blue-white alpine trail: for experienced hikers only, with scrambling, exposed passages or glaciers possible.",
   season_snow: "This route reaches {top} m, where snow is likely at this time of year. Check that the trail is open before you go.",
+  avalanche_none: "No avalanche bulletin covers this day yet (it comes out at 17:00 the day before). Read it on slf.ch before you go.",
+  avalanche_level: "Avalanche danger {danger}{sub} ({name}) in {region}.",
+  avalanche_no_tours: "Very high avalanche danger: no ski tours.",
+  avalanche_over: "{n} steep section(s), up to {steepest}, are steeper than the usual rule of thumb for danger level {danger} allows.",
+  avalanche_core: "{n} steep section(s) face the aspects and lie at the heights the bulletin warns about: within the rule of thumb, but judge them on the spot.",
+  wildlife: "Crosses the wildlife rest area {name} ({period}): stay on the marked route.",
+  no_refreeze: "No frost overnight at {m} m: the snow may be wet and weak from the morning on.",
+  thaw: "Start at first light ({start}) and be off the steep slopes facing east, south and west by {thaw}: it is above 0 °C at {m} m from then.",
+  thaw_later: "Above 0 °C at {m} m from about {thaw}: an early start (first light {start}) keeps you ahead of the softening snow.",
+  dry_slab_all_day: "Today's problem is dry slabs: they are no safer early in the morning, so the time of day does not help with them.",
+  ski_gear: "Carry an avalanche transceiver, a shovel and a probe, and know how to use them. This page is a planning aid: it cannot see the snow. Decide on the spot.",
 };
 function alertText(a) {
-  return ALERT_TEXTS[a.kind] ? t(ALERT_TEXTS[a.kind], { ...a, top: a.top_m }) : a.text;
+  const extra = a.kind === "avalanche_level" ? { name: t(DANGER_NAMES[a.danger] || "no rating") } : {};
+  return ALERT_TEXTS[a.kind] ? t(ALERT_TEXTS[a.kind], { ...a, top: a.top_m, ...extra }) : a.text;
 }
 
 function weatherText(f) {
@@ -746,18 +867,50 @@ function routeBounds() {
 function drawRoute(d) {
   routeLayer.clearLayers();
   const latlngs = d.profile.map((p) => [p[2], p[3]]);
+  const ski = d.kind === "ski";
   // White casing so the line reads on top of the busy national map.
   L.polyline(latlngs, { color: "#fff", weight: 9, opacity: 0.9 }).addTo(routeLayer);
-  const line = L.polyline(latlngs, { color: COLORS.hike, weight: 5 })
+  const line = L.polyline(latlngs, { color: ski ? SKI_LINE : COLORS.hike, weight: 5 })
     .bindTooltip(t("Click for the elevation profile"), { sticky: true })
     .on("click", () => showElevation(d))
     .addTo(routeLayer);
+  if (ski) {
+    drawSlopeRuns(d);
+    // The steep slopes around the tour, as the SLF classes them; and where wildlife rests.
+    OVERLAYS.slopes.addTo(map);
+    OVERLAYS.wildlife.addTo(map);
+  }
   for (const [latlng, label] of [[latlngs[0], `${t("Start")} · ${esc(d.start_stop?.name ?? "")}`], [latlngs.at(-1), `${t("End")} · ${esc(d.end_stop?.name ?? "")}`]]) {
     L.circleMarker(latlng, { radius: 7, color: "#fff", weight: 2, fillColor: COLORS.hike, fillOpacity: 1 })
       .bindTooltip(label).addTo(routeLayer);
   }
   drawClosures(d);
   fit(line.getBounds());
+}
+
+// The stretches of a ski tour on 30° and more, in the class colours, over the blue line.
+function drawSlopeRuns(d) {
+  let run = [];
+  const flush = (cls) => {
+    if (run.length > 1) {
+      L.polyline(run, { color: SLOPE_CLASSES[cls][1], weight: 5, opacity: 1 })
+        .bindTooltip(`${SLOPE_CLASSES[cls][0]} · ${t("Click for the elevation profile")}`, { sticky: true })
+        .on("click", () => showElevation(d)).addTo(routeLayer);
+    }
+    run = [];
+  };
+  let current = 0;
+  for (const p of d.profile) {
+    const cls = p[4] || 0;
+    if (cls !== current) {
+      if (current) { run.push([p[2], p[3]]); flush(current); }
+      current = cls;
+      if (cls) run = [[p[2], p[3]]];
+    } else if (cls) {
+      run.push([p[2], p[3]]);
+    }
+  }
+  if (current) flush(current);
 }
 
 // Closed sections (red) and the signposted ways around them (orange), with what and why
@@ -790,8 +943,9 @@ function hideElevation() {
 
 function showElevation(d) {
   $("elevation").hidden = false;
-  $("elevation-title").textContent =
-    `${d.title} · ${d.distance_km} km · +${d.ascent_m} m / −${d.descent_m} m · ${duration(d.hiking_time_min)}`;
+  $("elevation-title").textContent = d.kind === "ski"
+    ? `${d.title} · ${d.ski.grade} · +${d.ascent_m} m · ↑ ${duration(d.ski.ascent_min)}`
+    : `${d.title} · ${d.distance_km} km · +${d.ascent_m} m / −${d.descent_m} m · ${duration(d.hiking_time_min)}`;
   drawChart(d.profile);
   fit(routeBounds());
 }
@@ -821,8 +975,14 @@ function drawChart(profile) {
   for (let k = 0; k <= dMax + 1e-9; k += kmStep) {
     grid += `<text class="chart-label" x="${x(k)}" y="${h - 5}" text-anchor="middle">${+k.toFixed(1)} km</text>`;
   }
+  // A ski tour: the steepness along the way, as a band of the slope colours at the bottom.
+  let band = "";
+  for (let i = 0; i < profile.length - 1; i++) {
+    const cls = profile[i][4];
+    if (cls) band += `<rect x="${x(profile[i][0]).toFixed(1)}" y="${h - pad.b - 6}" width="${Math.max(1, x(profile[i + 1][0]) - x(profile[i][0])).toFixed(1)}" height="6" fill="${SLOPE_CLASSES[cls][1]}"/>`;
+  }
   box.innerHTML = `<svg viewBox="0 0 ${w} ${h}" role="img" aria-label="${t("Elevation profile")}">
-    ${grid}<path class="chart-area" d="${area}"/><path class="chart-line" d="${line}"/>
+    ${grid}<path class="chart-area" d="${area}"/><path class="chart-line" d="${line}"/>${band}
     <g class="hover" visibility="hidden"><line class="chart-cursor" y1="${pad.t}" y2="${h - pad.b}"/>
     <circle r="4" fill="${COLORS.hike}" stroke="#fff" stroke-width="2"/><text class="chart-tip" y="${pad.t - 2}"/></g>
     <rect x="${pad.l}" y="0" width="${w - pad.l - pad.r}" height="${h}" fill="transparent"/></svg>`;
@@ -842,7 +1002,7 @@ function drawChart(profile) {
     hover.querySelector("circle").setAttribute("cx", x(p[0]));
     hover.querySelector("circle").setAttribute("cy", y(p[1]));
     const tip = hover.querySelector("text");
-    tip.textContent = `${p[0].toFixed(1)} km · ${p[1]} m`;
+    tip.textContent = `${p[0].toFixed(1)} km · ${p[1]} m` + (p[4] ? ` · ${SLOPE_CLASSES[p[4]][0]}` : "");
     tip.setAttribute("x", Math.min(Math.max(x(p[0]), pad.l + 40), w - 50));
     tip.setAttribute("text-anchor", "middle");
     if (!cursor) cursor = L.circleMarker([p[2], p[3]], { radius: 7, color: "#fff", weight: 3, fillColor: "#1f2421", fillOpacity: 1 }).addTo(map);
@@ -1205,7 +1365,7 @@ $("feedback").addEventListener("submit", (e) => {
 const HISTORY_KEY = "hikerli.searches";
 const HISTORY_MAX = 20;
 const FIELDS = ["from", "reach", "canton", "day", "question"];
-const CHOICES = ["travel", "level", "hours"];
+const CHOICES = ["activity", "travel", "level", "hours"];
 
 function readForm() {
   const form = {};
@@ -1217,9 +1377,12 @@ function readForm() {
 function fillForm(form) {
   for (const id of FIELDS) if (form[id] !== undefined) $(id).value = form[id];
   for (const name of CHOICES) {
-    const input = document.querySelector(`input[name="${name}"][value="${CSS.escape(form[name] || "")}"]`);
+    // Searches saved before ski tours existed were hikes.
+    const value = name === "activity" ? form[name] || "hike" : form[name] || "";
+    const input = document.querySelector(`input[name="${name}"][value="${CSS.escape(value)}"]`);
     if (input) input.checked = true;
   }
+  showActivity();
 }
 
 function loadSearches() {
@@ -1270,11 +1433,14 @@ function renderHistory() {
   document.body.classList.toggle("has-history", list.length > 0);
   $("history-list").innerHTML = list.map((e) => {
     const f = e.form || {};
-    const title = f.question?.trim() || [levelName(f.level), hoursName(f.hours)].filter(Boolean).join(" · ");
+    const ski = f.activity === "ski";
+    const title = f.question?.trim() || [ski ? t("Ski tour") : "", levelName(f.level), ski ? "" : hoursName(f.hours)].filter(Boolean).join(" · ");
+    const count = e.routes.length;
+    const found = ski ? (count === 1 ? t("1 ski tour") : t("{n} ski tours", { n: count })) : count === 1 ? t("1 hike") : t("{n} hikes", { n: count });
     const short = shortDay(e.day);
     return `<li><button type="button" class="history-item ${e.id === state.current ? "on" : ""}" data-id="${esc(e.id)}">
       <span class="history-title">${esc(title)}</span>
-      <span class="history-meta">${t(f.travel === "car" ? "By car from {place}" : "From {place}", { place: esc(e.origin || "") })} · ${esc(short)} · ${e.routes.length === 1 ? t("1 hike") : t("{n} hikes", { n: e.routes.length })}</span>
+      <span class="history-meta">${t(f.travel === "car" ? "By car from {place}" : "From {place}", { place: esc(e.origin || "") })} · ${esc(short)} · ${found}</span>
     </button></li>`;
   }).join("");
   $("history-list").querySelectorAll(".history-item").forEach((button) =>

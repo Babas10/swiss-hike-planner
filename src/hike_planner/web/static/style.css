@@ -405,3 +405,27 @@ details.alert p { margin: 6px 0 4px; color: var(--muted); }
 .snow-note { position: absolute; left: 10px; bottom: 22px; z-index: 500; margin: 0; max-width: min(320px, 70%);
   padding: 4px 9px; border-radius: 6px; font-size: 0.75rem; color: #2c4a63; background: rgba(255, 255, 255, 0.88);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15); pointer-events: none; }
+
+/* ---------- ski tours ---------- */
+body.ski .for-hike, body:not(.ski) .for-ski { display: none !important; }
+.grade { font-weight: 700; padding: 0 6px; border-radius: 4px; background: var(--soft); color: var(--text); }
+.steep { color: #a14a00; }
+.steep.none { color: var(--muted); }
+.avalanche h4 { margin: 12px 0 4px; font-size: 0.85rem; }
+.danger-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0; }
+/* The European danger scale colours. */
+.danger { display: inline-block; min-width: 2.2em; text-align: center; font-weight: 700; border-radius: 4px; padding: 1px 5px; color: #1f2421; border: 1px solid rgba(0, 0, 0, 0.15); }
+.danger-1 { background: #ccff66; }
+.danger-2 { background: #ffff00; }
+.danger-3 { background: #ff9900; }
+.danger-4 { background: #ff0000; color: #fff; }
+.danger-5 { background: repeating-linear-gradient(45deg, #ff0000 0 6px, #1f2421 6px 12px); color: #fff; }
+.danger-0 { background: var(--soft); }
+.problems, .sections { margin: 4px 0; padding-left: 0; list-style: none; font-size: 0.85rem; }
+.problems li, .sections li { margin: 3px 0; }
+.sections li.over { color: #8a1020; }
+.swatch-slope { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; border: 1px solid rgba(0, 0, 0, 0.2); }
+.flag { display: inline-block; font-size: 0.72rem; padding: 0 6px; border-radius: 999px; margin-left: 4px; }
+.flag.over { background: #fde2e5; color: #8a1020; }
+.flag.core { background: #fff1d6; color: #7a4b00; }
+.credit { font-size: 0.75rem; margin: 8px 0 0; }

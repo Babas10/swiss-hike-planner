@@ -15,8 +15,8 @@ from xml.sax.saxutils import escape
 from hike_planner import geo
 from hike_planner.network import access, rail
 from hike_planner.rag import geoadmin, store
-from hike_planner.safety import season_alerts, trail_alerts
-from hike_planner.tools import closures, trains, weather
+from hike_planner.safety import season_alerts, ski_alerts, ski_assessment, trail_alerts
+from hike_planner.tools import avalanche, closures, trains, weather
 from hike_planner.tools.registry import highlights, route_summary
 
 BREAK_MIN_PER_2H = 15  # the same rule the agent is told to use
@@ -42,6 +42,8 @@ def route_detail(route_id: str, day: date | None = None, lang: str = "en") -> di
     marker along the route.
     """
     route = _route(route_id)
+    if route.get("kind") == "ski":
+        return ski_detail(route, day)
     profile = _profile(route_id, route)
     detail = route_summary(route) | {
         "highlights": highlights(route["card"]),
@@ -65,6 +67,66 @@ def route_detail(route_id: str, day: date | None = None, lang: str = "en") -> di
             detail["alerts"] += season_alerts(route, day)
     else:
         detail["alerts"] += season_alerts(route, None)
+    return detail
+
+
+# Snow is what a ski tour wants: of the forecast's warnings it keeps wind, rain and fresh snow.
+SKI_WEATHER_ALERTS = {"gusts", "wet", "fresh_snow"}
+GEAR = {
+    "level": "info",
+    "kind": "ski_gear",
+    "text": (
+        "Carry an avalanche transceiver, a shovel and a probe, and know how to use them. "
+        "This page is a planning aid: it cannot see the snow. Decide on the spot."
+    ),
+}
+
+
+def ski_detail(route: dict, day: date | None) -> dict:
+    """A ski tour's page: the track with its slope classes, the day's bulletin against its
+    steep sections, the weather at the top, and when to be on the steep slopes."""
+    profile = _profile(route["id"], route)
+    assessment = ski_assessment(route, day)
+    start = stop_for(route["start_lat"], route["start_lon"], to_hike=True)
+    detail = route_summary(route) | {
+        "highlights": [],
+        "profile": profile,
+        "start_stop": start,
+        "end_stop": stop_for(route["start_lat"], route["start_lon"], to_hike=False),
+        "forecast": None,
+        "forecast_note": None,
+        "closures": [],
+        "alerts": ski_alerts(route, assessment),
+        "sections": [
+            m.section | {"in_core": m.in_core, "over_limit": m.over_limit}
+            for m in assessment.matches
+        ],
+        "wildlife": route.get("wildlife") or [],
+        "avalanche": assessment.bulletin.to_json() if assessment.bulletin else None,
+        "avalanche_credit": avalanche.CREDIT,
+        "timing": None,
+    }
+    if day is not None:
+        try:
+            forecast = weather.forecast(
+                route["top_lat"], route["top_lon"], day, elevation_m=route["max_alt_m"]
+            )
+            detail["forecast"] = asdict(forecast) | {"summary": forecast.summary()}
+            detail["alerts"] += [
+                a
+                for a in weather_alerts(forecast, route["max_alt_m"])
+                if a["kind"] in SKI_WEATHER_ALERTS
+            ]
+            elevation = avalanche.timing_elevation(route["sections"], route["max_alt_m"])
+            temps, sunrise = weather.temperatures(
+                route["top_lat"], route["top_lon"], day, elevation_m=elevation
+            )
+            timing = avalanche.timing(assessment.bulletin, temps, sunrise, elevation)
+            detail["timing"] = asdict(timing)
+            detail["alerts"] += timing.alerts()
+        except weather.ForecastUnavailable as exc:
+            detail["forecast_note"] = str(exc)
+    detail["alerts"].append(GEAR)
     return detail
 
 
@@ -145,7 +207,7 @@ def weather_alerts(f: weather.DayForecast, max_alt_m: float) -> list[dict]:
 
 def _profile(route_id: str, route: dict) -> list[list[float]]:
     """[distance km, altitude m, lat, lon] along the route."""
-    if route_id.startswith(store.CUSTOM_PREFIX) or route.get("generated"):
+    if route_id.startswith((store.CUSTOM_PREFIX, store.SKI_PREFIX)) or route.get("generated"):
         with store.connect() as conn:
             return store.get_stored_profile(conn, route_id)
     points = geoadmin.profile_points(geoadmin.track(route_id))
@@ -171,7 +233,7 @@ def to_gpx(title: str, profile: list[list[float]]) -> str:
     name = escape(title)
     points = "\n".join(
         f'      <trkpt lat="{lat}" lon="{lon}"><ele>{alt}</ele></trkpt>'
-        for _, alt, lat, lon in profile
+        for _, alt, lat, lon, *_ in profile  # a ski tour adds the slope class
     )
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'

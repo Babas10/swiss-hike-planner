@@ -50,6 +50,11 @@
 
     <form id="ask" class="ask">
       <fieldset class="seg">
+        <legend data-i18n>Activity</legend>
+        <label><input type="radio" name="activity" value="hike" checked><span data-i18n>Hike</span></label>
+        <label><input type="radio" name="activity" value="ski"><span data-i18n>Ski tour</span></label>
+      </fieldset>
+      <fieldset class="seg">
         <legend data-i18n>Getting there</legend>
         <label><input type="radio" name="travel" value="transit" checked><span data-i18n>Public transport</span></label>
         <label><input type="radio" name="travel" value="car"><span data-i18n>Car</span></label>
@@ -100,11 +105,11 @@
       </div>
       <fieldset class="seg">
         <legend data-i18n>Climb</legend>
-        <label><input type="radio" name="level" value="easy"><span><span data-i18n>Easy</span> <small>~200 m</small></span></label>
-        <label><input type="radio" name="level" value="medium" checked><span><span data-i18n>Medium</span> <small>500–1000 m</small></span></label>
-        <label><input type="radio" name="level" value="hard"><span><span data-i18n>Hard</span> <small>1000 m +</small></span></label>
+        <label><input type="radio" name="level" value="easy"><span><span data-i18n>Easy</span> <small class="for-hike">~200 m</small><small class="for-ski">L–WS</small></span></label>
+        <label><input type="radio" name="level" value="medium" checked><span><span data-i18n>Medium</span> <small class="for-hike">500–1000 m</small><small class="for-ski">≤ ZS</small></span></label>
+        <label><input type="radio" name="level" value="hard"><span><span data-i18n>Hard</span> <small class="for-hike">1000 m +</small><small class="for-ski">≤ S</small></span></label>
       </fieldset>
-      <fieldset class="seg">
+      <fieldset class="seg for-hike">
         <legend data-i18n>Walking time</legend>
         <label><input type="radio" name="hours" value="short"><span>&lt; 2 h</span></label>
         <label><input type="radio" name="hours" value="half" checked><span>2–4 h</span></label>
@@ -115,7 +120,7 @@
         placeholder="Anything else? e.g. lake view, a gorge, a mountain hut for lunch, back by 18:00"></textarea>
       <div class="ask-row">
         <span id="quota" class="quota" hidden></span>
-        <button id="submit" type="submit" data-i18n>Find hikes</button>
+        <button id="submit" type="submit"><span class="for-hike" data-i18n>Find hikes</span><span class="for-ski" data-i18n>Find ski tours</span></button>
       </div>
       <p class="privacy" data-i18n>Questions are recorded to improve the planner. Please leave out personal details.</p>
     </form>
