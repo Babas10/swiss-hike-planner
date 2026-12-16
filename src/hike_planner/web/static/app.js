@@ -563,12 +563,22 @@ function statsHtml(r) {
 }
 
 // A ski tour: its SAC grade, the climb and time up, the top, and how much of the way up is steep.
+// How a ski tour comes down: most the same way; a traverse to another place; or a descent
+// elsewhere that the data does not draw.
+function descentHtml(descent) {
+  const kind = descent?.kind || "same_way";
+  if (kind === "other_line") return `<span class="descent" title="${t("Down another way to another place")}">↘ ${t("traverse")}</span>`;
+  if (kind === "elsewhere") return `<span class="descent warn" title="${t("The descent ends at another place and is not drawn: see the SAC description")}">↘ ${t("down elsewhere")}</span>`;
+  return `<span class="descent" title="${t("Down the same way, back to the start")}">↩ ${t("same way down")}</span>`;
+}
+
 function skiStatsHtml(r) {
   const k = r.ski;
   return `<span class="grade" title="${t("SAC ski grade: L easy, WS moderate, ZS fairly hard, S hard")}">${esc(k.grade)}</span>` +
     `<span><b>+${r.ascent_m}</b> m</span>` +
     `<span title="${t("Time up")}">↑ <b>${duration(k.ascent_min)}</b></span>` +
     `<span>${t("top")} <b>${r.max_alt_m}</b> m</span>` +
+    descentHtml(k.descent) +
     (k.steep_m ? `<span class="steep" title="${t("Way up on slopes of 30° and more (terrain estimate)")}"><b>${k.steep_m}</b> m ≥ 30°</span>`
       : `<span class="steep none">${t("under 30°")}</span>`) +
     (r.travel_min ? `<span title="${t("Public transport, Saturday morning")}"><b>${duration(r.travel_min)}</b> ${t("from {place}", { place: esc(r.travel_from) })}</span>` : "");
@@ -735,14 +745,14 @@ function avalancheHtml(d) {
     : `<p class="trip-note warn">${t("No avalanche bulletin covers this day yet: it comes out at 17:00 the day before.")}</p>`;
   const sections = (d.sections || []).map((s) => `<li class="${s.over_limit ? "over" : s.in_core ? "core" : ""}">
       <i class="swatch-slope" style="background:${SLOPE_CLASSES[s.steepest][1]}"></i>
-      km ${s.from_km.toFixed(1)}–${s.to_km.toFixed(1)} · <b>${SLOPE_CLASSES[s.steepest][0]}</b> ${t(s.on_track ? "on the track" : "above the track")}
+      ${s.way === "down" ? `<span class="flag down">${t("down")}</span>` : ""} km ${s.from_km.toFixed(1)}–${s.to_km.toFixed(1)} · <b>${SLOPE_CLASSES[s.steepest][0]}</b> ${t(s.on_track ? "on the track" : "above the track")}
       ${s.aspect ? `· ${t("facing {a}", { a: t(s.aspect) })}` : ""} · ${s.min_alt_m}–${s.max_alt_m} m
       ${s.over_limit ? `<span class="flag over">${t("over the rule of thumb")}</span>` : s.in_core ? `<span class="flag core">${t("in the bulletin's aspects and heights")}</span>` : ""}
     </li>`).join("");
   return `<section class="hike-section avalanche">
       <h3>${t("Avalanches")}</h3>
       ${bulletin}
-      <h4>${t("Steep sections on the way up")}</h4>
+      <h4>${t(d.ski?.descent?.kind === "other_line" ? "Steep sections, up and down" : "Steep sections on the way up")}</h4>
       ${sections ? `<ul class="sections">${sections}</ul>` : `<p class="trip-note">${t("The way up stays on slopes under 30°.")}</p>`}
       <p class="trip-note">${t("Slopes from swisstopo's 10 m terrain model; where the track meets a cliff or a gully the model cannot tell the track from the slope. The rule of thumb: at moderate danger avoid slopes over 40° in the aspects and heights the bulletin names, at considerable over 35° there and over 40° anywhere, at high stay under 30°.")}</p>
       <p class="credit"><a href="${SLF_URL[LANG] || SLF_URL.en}" target="_blank" rel="noopener">${t("Avalanche bulletin: WSL Institute for Snow and Avalanche Research SLF ↗")}</a></p>
@@ -786,6 +796,7 @@ const ALERT_TEXTS = {
   thaw: "Start at first light ({start}) and be off the steep slopes facing east, south and west by {thaw}: it is above 0 °C at {m} m from then.",
   thaw_later: "Above 0 °C at {m} m from about {thaw}: an early start (first light {start}) keeps you ahead of the softening snow.",
   dry_slab_all_day: "Today's problem is dry slabs: they are no safer early in the morning, so the time of day does not help with them.",
+  ski_down_elsewhere: "The descent ({descent} m) ends at another place than the start and is not drawn here: read the SAC description and plan the way home from there.",
   ski_gear: "Carry an avalanche transceiver, a shovel and a probe, and know how to use them. This page is a planning aid: it cannot see the snow. Decide on the spot.",
 };
 function alertText(a) {
@@ -870,17 +881,28 @@ function drawRoute(d) {
   const ski = d.kind === "ski";
   // White casing so the line reads on top of the busy national map.
   L.polyline(latlngs, { color: "#fff", weight: 9, opacity: 0.9 }).addTo(routeLayer);
-  const line = L.polyline(latlngs, { color: ski ? SKI_LINE : COLORS.hike, weight: 5 })
+  const descent = ski ? d.ski.descent : null;
+  const downAt = descent?.kind === "other_line" ? d.profile.findIndex((p) => p[0] > descent.from_km) : -1;
+  const up = downAt > 0 ? latlngs.slice(0, downAt) : latlngs;
+  const line = L.polyline(up, { color: ski ? SKI_LINE : COLORS.hike, weight: 5 })
     .bindTooltip(t("Click for the elevation profile"), { sticky: true })
     .on("click", () => showElevation(d))
     .addTo(routeLayer);
+  if (downAt > 0) { // a traverse: the way down, dashed, to another place
+    L.polyline(latlngs.slice(downAt - 1), { color: SKI_LINE, weight: 5, dashArray: "2 9" })
+      .bindTooltip(t("The way down"), { sticky: true })
+      .on("click", () => showElevation(d))
+      .addTo(routeLayer);
+  }
   if (ski) {
     drawSlopeRuns(d);
     // The steep slopes around the tour, as the SLF classes them; and where wildlife rests.
     OVERLAYS.slopes.addTo(map);
     OVERLAYS.wildlife.addTo(map);
   }
-  for (const [latlng, label] of [[latlngs[0], `${t("Start")} · ${esc(d.start_stop?.name ?? "")}`], [latlngs.at(-1), `${t("End")} · ${esc(d.end_stop?.name ?? "")}`]]) {
+  const markers = [[latlngs[0], `${t("Start")} · ${esc(d.start_stop?.name ?? "")}`]];
+  if (!ski || downAt > 0) markers.push([latlngs.at(-1), `${t("End")} · ${esc(d.end_stop?.name ?? "")}`]);
+  for (const [latlng, label] of markers) {
     L.circleMarker(latlng, { radius: 7, color: "#fff", weight: 2, fillColor: COLORS.hike, fillOpacity: 1 })
       .bindTooltip(label).addTo(routeLayer);
   }

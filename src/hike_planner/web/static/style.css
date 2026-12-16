@@ -429,3 +429,7 @@ body.ski .for-hike, body:not(.ski) .for-ski { display: none !important; }
 .flag.over { background: #fde2e5; color: #8a1020; }
 .flag.core { background: #fff1d6; color: #7a4b00; }
 .credit { font-size: 0.75rem; margin: 8px 0 0; }
+
+.descent { color: var(--muted, #666); white-space: nowrap; }
+.descent.warn { color: #b3261e; }
+.flag.down { background: #e3ecf9; color: #1f5fbf; }

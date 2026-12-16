@@ -264,3 +264,29 @@ def test_a_region_without_a_rating_has_no_bulletin(tmp_path, monkeypatch):
     path.write_text(json.dumps({"type": "FeatureCollection", "features": [feature]}))
     monkeypatch.setenv(avalanche.FIXTURE_ENV, str(path))
     assert avalanche.for_point(46.6, 8.0, date(2027, 1, 15)) is None
+
+
+def test_two_lines_to_one_summit_meet_at_the_top():
+    up = [(0, 0), (500, 500), (1000, 1000)]  # valley at (0, 0), summit at (1000, 1000)
+    down = [(2000, 0), (1500, 500), (1010, 1000)]  # drawn from its valley end
+    assert tours.valley_ends(up, down) == ((0, 0), (2000, 0))
+    assert tours.valley_ends(up[::-1], down[::-1]) == ((0, 0), (2000, 0))
+
+
+@pytest.mark.parametrize(
+    ("descent", "words"),
+    [
+        ({"kind": "same_way"}, "the same way"),
+        ({"kind": "other_line", "name": "Abfahrt nach Jenaz"}, "traverse"),
+        ({"kind": "elsewhere"}, "not drawn"),
+    ],
+)
+def test_each_tour_says_how_it_comes_down(descent, words):
+    r = {"descent": descent, "descent_m": 1600, "end_alt_m": 722}
+    assert words in tours.descent_text(r)
+
+
+def test_a_descent_elsewhere_is_a_warning_on_the_card():
+    route = {"descent": {"kind": "elsewhere"}, "descent_m": 1300, "sections": [], "wildlife": []}
+    kinds = [a["kind"] for a in safety.ski_alerts(route, avalanche.assess([], None))]
+    assert "ski_down_elsewhere" in kinds

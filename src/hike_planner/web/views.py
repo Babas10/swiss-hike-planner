@@ -92,7 +92,7 @@ def ski_detail(route: dict, day: date | None) -> dict:
         "highlights": [],
         "profile": profile,
         "start_stop": start,
-        "end_stop": stop_for(route["start_lat"], route["start_lon"], to_hike=False),
+        "end_stop": stop_for(route["end_lat"], route["end_lon"], to_hike=False),
         "forecast": None,
         "forecast_note": None,
         "closures": [],
