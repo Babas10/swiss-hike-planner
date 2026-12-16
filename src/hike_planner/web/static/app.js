@@ -47,10 +47,20 @@ if (WEBGL) choices[t("Hikerli map")] = BASEMAPS.hikerli;
 // For ski touring: the slopes of 30° and more in the SLF's classes (shown with a ski tour),
 // the ski routes, and the wildlife rest areas to keep out of.
 const OVERLAYS = {
-  slopes: geoTiles("ch.swisstopo.hangneigung-ueber_30", "png", { opacity: 0.5, maxNativeZoom: 17, className: "slope-tiles" }),
+  slopes: null, // set below: drawn inside the Hikerli map when it is shown
   skiRoutes: geoTiles("ch.swisstopo-karto.skitouren", "png", { opacity: 0.8, minZoom: 10 }),
   wildlife: geoTiles("ch.bafu.wrz-wildruhezonen_portal", "png", { opacity: 0.6, attribution: "&copy; BAFU" }),
 };
+// The slopes of 30° and more. On the Hikerli map they are drawn into the map itself, under
+// the roads, icons and names, cleaned and in soft colours (see styleSlopes); on the plain
+// map, swisstopo's own tiles.
+const plainSlopes = geoTiles("ch.swisstopo.hangneigung-ueber_30", "png", { opacity: 0.5, maxNativeZoom: 17, className: "slope-tiles" });
+const SlopeLayer = L.Layer.extend({
+  onAdd() { this.shown = true; syncSlopes(); return this; },
+  onRemove() { this.shown = false; syncSlopes(); return this; },
+  getAttribution() { return '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>'; },
+});
+OVERLAYS.slopes = new SlopeLayer();
 L.control.layers(choices, {
   [t("Slopes over 30°")]: OVERLAYS.slopes,
   [t("Ski routes")]: OVERLAYS.skiRoutes,
@@ -60,6 +70,7 @@ map.on("baselayerchange", (e) => {
   const name = Object.keys(BASEMAPS).find((k) => BASEMAPS[k] === e.layer);
   try { localStorage.setItem("hikerli.map", name); } catch { /* not remembered */ }
   mapSeason();
+  syncSlopes();
 });
 map.createPane("hikerliMap").style.zIndex = 150; // under the trail tiles (tilePane is 200)
 BASEMAPS.hikerli.on("add", showHikerliMap);
@@ -99,6 +110,7 @@ async function showHikerliMap() {
       document.head.append(Object.assign(document.createElement("link"), { rel: "stylesheet", href: `${MAPLIBRE}.css` }));
       await loadScript(`${MAPLIBRE}.js`);
       await loadScript(BRIDGE);
+      maplibregl.addProtocol("slopes", loadSlopeTile);
       return loadIcons();
     })();
     const icons = await hikerli.loading;
@@ -114,13 +126,116 @@ async function showHikerliMap() {
     gl.on("styleimagemissing", (e) => {
       if (icons[e.id] && !gl.hasImage(e.id)) gl.addImage(e.id, icons[e.id], { pixelRatio: 2 });
     });
-    gl.on("style.load", applySnowLine);
+    gl.on("style.load", () => { applySnowLine(); syncSlopes(); });
     mapSeason();
   } catch {
     hikerli.loading = null; // offline or blocked: keep the plain map
     map.removeLayer(BASEMAPS.hikerli);
     BASEMAPS.plain.addTo(map);
   }
+}
+
+// ---------- slopes of 30° and more, as drawn on the Hikerli map ----------
+
+const SLOPE_TILES = `${WMTS}/ch.swisstopo.hangneigung-ueber_30/default/current/3857`;
+// swisstopo's legend colours, each to a band: 30–35°, 35–40°, 40° and more.
+const SLOPE_LEGEND = [[242, 229, 10, 1], [244, 111, 36, 2], [222, 5, 91, 3], [200, 137, 187, 3], [75, 75, 75, 3]];
+const SLOPE_BANDS = [null, [240, 206, 70, 0.26], [236, 142, 60, 0.34], [198, 70, 86, 0.38]];
+const SLOPE_SMOOTH_PX = 3; // shapes narrower than about 2 x this are dropped, edges rounded
+
+function syncSlopes() {
+  const want = Boolean(OVERLAYS.slopes?.shown);
+  const gl = map.hasLayer(BASEMAPS.hikerli) ? hikerli.layer?.getMaplibreMap() : null;
+  if (gl && !gl.isStyleLoaded()) {
+    gl.once("idle", syncSlopes); // still loading: once it is drawn
+  } else if (gl) {
+    if (want && !gl.getLayer("slopes")) {
+      if (!gl.getSource("slopes")) {
+        gl.addSource("slopes", { type: "raster", tiles: ["slopes://{z}/{x}/{y}"], tileSize: 256, minzoom: 9, maxzoom: 17 });
+      }
+      gl.addLayer({ id: "slopes", type: "raster", source: "slopes", paint: { "raster-resampling": "linear", "raster-fade-duration": 0 } },
+        gl.getLayer("park") ? "park" : undefined); // under roads, icons and names
+    } else if (!want && gl.getLayer("slopes")) {
+      gl.removeLayer("slopes");
+    }
+  }
+  if (want && !gl) plainSlopes.addTo(map);
+  else map.removeLayer(plainSlopes);
+}
+
+let emptyTile = null;
+async function loadSlopeTile(params, abort) {
+  const [z, x, y] = params.url.slice("slopes://".length).split("/").map(Number);
+  const response = await fetch(`${SLOPE_TILES}/${z}/${x}/${y}.png`, { signal: abort.signal });
+  if (!response.ok) { // outside Switzerland, or no steep slope at all
+    emptyTile ??= await (await new OffscreenCanvas(1, 1).convertToBlob()).arrayBuffer();
+    return { data: emptyTile.slice(0) };
+  }
+  const bitmap = await createImageBitmap(await response.blob());
+  const size = bitmap.width;
+  const canvas = new OffscreenCanvas(size, size);
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.drawImage(bitmap, 0, 0);
+  const image = ctx.getImageData(0, 0, size, size);
+  styleSlopes(image.data, size);
+  ctx.putImageData(image, 0, 0);
+  return { data: await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer() };
+}
+
+// swisstopo's pixels to soft shapes: each pixel to its band, every band smoothed (a box
+// average, kept where at least half is steep: specks go, edges round), then drawn with a
+// darker rim, and the steepest band hatched.
+function styleSlopes(px, size) {
+  const n = size * size;
+  const band = new Uint8Array(n);
+  for (let i = 0; i < n; i++) {
+    if (px[i * 4 + 3] < 100) continue;
+    let best = 0, nearest = 6000;
+    for (const [r, g, b, k] of SLOPE_LEGEND) {
+      const d = (px[i * 4] - r) ** 2 + (px[i * 4 + 1] - g) ** 2 + (px[i * 4 + 2] - b) ** 2;
+      if (d < nearest) { nearest = d; best = k; }
+    }
+    band[i] = best;
+  }
+  const out = new Uint8Array(n);
+  for (let k = 1; k <= 3; k++) {
+    const kept = smoothBand(band, k, size, SLOPE_SMOOTH_PX);
+    for (let i = 0; i < n; i++) if (kept[i]) out[i] = k;
+  }
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const i = y * size + x, k = out[i];
+      let [r, g, b, a] = k ? SLOPE_BANDS[k] : [0, 0, 0, 0];
+      if (k) {
+        const rim = (x > 0 && out[i - 1] < k) || (x < size - 1 && out[i + 1] < k)
+          || (y > 0 && out[i - size] < k) || (y < size - 1 && out[i + size] < k);
+        if (rim) { r *= 0.8; g *= 0.8; b *= 0.8; a += 0.25; } // a pencil outline
+        else if (k === 3 && (x - y + 1024) % 12 === 0) { r *= 0.75; g *= 0.75; b *= 0.75; a += 0.22; } // light hatching
+      }
+      px[i * 4] = r; px[i * 4 + 1] = g; px[i * 4 + 2] = b; px[i * 4 + 3] = Math.round(a * 255);
+    }
+  }
+}
+
+function smoothBand(band, k, size, radius) {
+  const w = size + 1, sum = new Uint32Array(w * w); // summed-area table of band >= k
+  for (let y = 0; y < size; y++) {
+    let row = 0;
+    for (let x = 0; x < size; x++) {
+      row += band[y * size + x] >= k ? 1 : 0;
+      sum[(y + 1) * w + x + 1] = sum[y * w + x + 1] + row;
+    }
+  }
+  const kept = new Uint8Array(size * size);
+  for (let y = 0; y < size; y++) {
+    const y0 = Math.max(0, y - radius), y1 = Math.min(size, y + radius + 1);
+    for (let x = 0; x < size; x++) {
+      const x0 = Math.max(0, x - radius), x1 = Math.min(size, x + radius + 1);
+      const total = sum[y1 * w + x1] - sum[y0 * w + x1] - sum[y1 * w + x0] + sum[y0 * w + x0];
+      kept[y * size + x] = 2 * total >= (y1 - y0) * (x1 - x0) ? 1 : 0;
+    }
+  }
+  return kept;
 }
 
 // Winter from the snow line: typical for the month, moved by the opened hike's forecast
