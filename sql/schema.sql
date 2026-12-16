@@ -69,5 +69,13 @@ CREATE TABLE IF NOT EXISTS ski_tours (
     embedding           vector(1024)
 );
 
+-- The way down: the same way, another drawn line to another place, or elsewhere (not drawn).
+ALTER TABLE ski_tours
+    ADD COLUMN IF NOT EXISTS end_lat    DOUBLE PRECISION,  -- NULL: back down to the start
+    ADD COLUMN IF NOT EXISTS end_lon    DOUBLE PRECISION,
+    ADD COLUMN IF NOT EXISTS end_alt_m  INTEGER,
+    ADD COLUMN IF NOT EXISTS descent_m  INTEGER,
+    ADD COLUMN IF NOT EXISTS descent    JSONB;             -- {kind, name, from_km}
+
 CREATE INDEX IF NOT EXISTS ski_tours_embedding_idx
     ON ski_tours USING hnsw (embedding vector_cosine_ops);

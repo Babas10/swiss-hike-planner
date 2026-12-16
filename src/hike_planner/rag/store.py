@@ -239,9 +239,9 @@ SKI_COLUMNS = [
     "id", "title", "summit", "grade", "grade_rank", "canton", "region", "distance_km",
     "ascent_m", "ascent_min", "start_alt_m", "max_alt_m", "start_lat", "start_lon", "top_lat",
     "top_lon", "steep_m", "max_class", "max_class_on_track", "sections", "wildlife", "profile",
-    "card", "source_url",
+    "card", "source_url", "end_lat", "end_lon", "end_alt_m", "descent_m", "descent",
 ]  # fmt: skip
-SKI_JSON = {"sections", "wildlife", "profile"}
+SKI_JSON = {"sections", "wildlife", "profile", "descent"}
 SKI_DESCENT_MIN_PER_1000M = 60  # skiing down: about an hour per 1000 m for a touring party
 
 
@@ -260,6 +260,13 @@ def upsert_ski_tours(conn: psycopg.Connection, rows: Iterable[dict]) -> int:
             count += 1
     conn.commit()
     return count
+
+
+def delete_ski_tours_except(conn: psycopg.Connection, keep: set[str]) -> int:
+    """Drop tours no longer built (e.g. a descent line now part of a traverse)."""
+    deleted = conn.execute("DELETE FROM ski_tours WHERE NOT (id = ANY(%s))", (list(keep),)).rowcount
+    conn.commit()
+    return deleted
 
 
 def ski_tours_missing_embeddings(conn: psycopg.Connection) -> list[dict]:
@@ -293,7 +300,8 @@ class SkiFilters:
 _SKI_FIELDS = (
     "id, title, summit, grade, grade_rank, canton, region, distance_km, ascent_m, ascent_min, "
     "start_alt_m, max_alt_m, start_lat, start_lon, top_lat, top_lon, steep_m, max_class, "
-    "max_class_on_track, sections, wildlife, card, source_url"
+    "max_class_on_track, sections, wildlife, card, source_url, end_lat, end_lon, end_alt_m, "
+    "descent_m, descent"
 )
 
 
@@ -336,17 +344,19 @@ def get_ski_tour(conn: psycopg.Connection, tour_id: str) -> dict | None:
 def ski_as_route(row: dict) -> dict:
     """A ski tour in the shape of a route record, so cards, pages and trips handle both.
 
-    Up and down the same way: it ends where it starts. Its time is the way up plus about
-    an hour per 1000 m down.
+    Most go down the way they came up and end where they start; a traverse ends at the
+    bottom of its descent line. Its time is the way up plus about an hour per 1000 m down.
     """
-    down = round(row["ascent_m"] / 1000 * SKI_DESCENT_MIN_PER_1000M)
+    descent_m = row.get("descent_m") or row["ascent_m"]
+    down = round(descent_m / 1000 * SKI_DESCENT_MIN_PER_1000M)
     return {
         **row,
         "kind": "ski",
-        "descent_m": row["ascent_m"],
+        "descent": row.get("descent") or {"kind": "same_way"},
+        "descent_m": descent_m,
         "hiking_time_min": row["ascent_min"] + down,
-        "end_lat": row["start_lat"],
-        "end_lon": row["start_lon"],
+        "end_lat": row.get("end_lat") or row["start_lat"],
+        "end_lon": row.get("end_lon") or row["start_lon"],
         "generated": False,
         "trails": None,
     }
