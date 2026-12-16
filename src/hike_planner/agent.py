@@ -119,6 +119,10 @@ _RULES = """\
 - Never call a ski tour safe or risk-free: say how it fits the bulletin. Every ski tour's
   "why" gives its SAC grade and, when there is a bulletin, the danger level. Beginners
   and "easy" mean max_grade "WS" or "L".
+- Each ski result says how it comes down: the same way, a traverse to an end stop, or
+  down to another place that is not drawn. Say which in the "why" when it is not the
+  same way, and prefer traverses or same-way tours when the skier wants to come back
+  to where they started.
 """
 
 PLAN_PROMPT = f"""\

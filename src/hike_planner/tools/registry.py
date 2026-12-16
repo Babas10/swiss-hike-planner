@@ -66,6 +66,7 @@ def route_summary(row: dict) -> dict:
     if row.get("kind") == "ski":
         ski = ("grade", "ascent_min", "steep_m", "max_class", "summit", "region")
         summary |= {"kind": "ski", "ski": {key: row[key] for key in ski}}
+        summary["ski"]["descent"] = row.get("descent") or {"kind": "same_way"}
     return summary
 
 
@@ -198,6 +199,7 @@ def _travel_fields(origin: str | None, minutes: int | None) -> dict:
 MAX_GRADES = {"L": 0.3, "WS": 1.3, "ZS": 2.3, "S": 3.3, "any": None}
 # "Stay under 30°" and friends, as the steepest class allowed on the track (see terrain.py).
 MAX_STEEP = {"under_30": 0, "under_35": 1, "under_40": 2, "any": None}
+HIGH_DANGER = 4  # from here only tours within the rule of thumb are returned
 MIN_WITHIN_RULE = 2  # with fewer, the tools also show tours over the rule, marked as such
 VERDICT_ORDER = {"within_rule": 0, "no_bulletin": 1, "over_limit": 2, "no_tours": 3}
 
@@ -250,6 +252,16 @@ def search_ski_tours(
     assessed.sort(key=lambda pair: VERDICT_ORDER[pair[1].verdict])
     # Enough tours within the rule: the others are not offered at all (code, not the model,
     # keeps a steep tour off the page when a gentler one fits).
+    # At high danger (4) and above, a tour over the rule is never offered, even alone.
+    dropped = [p for p in assessed if p[1].verdict != "within_rule" and _high_danger(p[1])]
+    if dropped:
+        assessed = [p for p in assessed if p not in dropped]
+        if not assessed:
+            return ToolOutput(
+                f"No tour here stays within the rule of thumb at danger level "
+                f"{dropped[0][1].bulletin.level_text}: present no tour and say why.",
+                {"routes": []},
+            )
     within = [pair for pair in assessed if pair[1].verdict == "within_rule"]
     if len(within) >= MIN_WITHIN_RULE:
         assessed = within
@@ -261,11 +273,15 @@ def search_ski_tours(
             (
                 f"  SAC grade {r['grade']}, summit {r['max_alt_m']} m, +{r['ascent_m']} m from "
                 f"{r['start_alt_m']} m, about {hours_minutes(r['ascent_min'])} up and "
-                f"{hours_minutes(r['hiking_time_min'])} up and down, {r['distance_km']} km up"
+                f"{hours_minutes(r['hiking_time_min'])} up and down, {r['distance_km']} km up, "
+                f"{r['descent_m']} m down"
             ),
             f"  Start stop: {_stop_name(r['start_lat'], r['start_lon'])}",
+            f"  {descent_text(r)}",
             f"  Steep (terrain estimate): {steep_text(r)}",
         ]
+        if r["descent"]["kind"] == "other_line":
+            lines.insert(4, f"  End stop: {_stop_name(r['end_lat'], r['end_lon'])}")
         if travel_from:
             lines.append(f"  {_travel_text(travel_from, travel.get(r['id']))}")
         lines.append(assessment.text())
@@ -278,24 +294,51 @@ def search_ski_tours(
     return ToolOutput("\n\n".join(blocks), {"routes": routes})
 
 
+def _high_danger(assessment: avalanche.Assessment) -> bool:
+    return assessment.bulletin is not None and assessment.bulletin.level >= HIGH_DANGER
+
+
 def _blank(text: str | None) -> str:
     text = (text or "").strip()
     return "" if text.strip("\"'").casefold() in {"", "null", "none", "any"} else text
 
 
+def descent_text(r: dict) -> str:
+    """'Down: ...' for the model: the same way, a drawn traverse, or elsewhere."""
+    d = r["descent"]
+    if d["kind"] == "other_line":
+        return f"Down: a traverse, {d['name']}, to {r['end_alt_m']} m; ends at the end stop"
+    if d["kind"] == "elsewhere":
+        return (
+            "Down: to another place than the start (not drawn; see the SAC description); "
+            "the way back is not from the start stop"
+        )
+    return "Down: the same way, back to the start stop"
+
+
 def steep_text(r: dict) -> str:
-    """'about 600 m of the way up on 30° and more, up to 40-45°, facing N, NE'."""
-    if not r["steep_m"] and not r["max_class"]:
-        return "the way up stays on slopes under 30°"
-    aspects = sorted({s["aspect"] for s in r["sections"] if s.get("aspect")})
-    text = f"about {r['steep_m']} m of the way up on 30° and more" + (
-        f", up to {avalanche.CLASS_DEGREES[r['max_class_on_track']]}"
-        if r["max_class_on_track"]
-        else ""
-    )
-    if r["max_class"] > r["max_class_on_track"]:
-        text += f"; slopes up to {avalanche.CLASS_DEGREES[r['max_class']]} above the track"
-    return text + (f"; facing {', '.join(aspects)}" if aspects else "")
+    """'about 600 m of the way up on 30° and more, up to 40-45°, facing N, NE'; for a
+    traverse, the way down separately."""
+    up = [s for s in r["sections"] if s.get("way", "up") == "up"]
+    down = [s for s in r["sections"] if s.get("way") == "down"]
+    text = _steep_way(up, r["steep_m"], "the way up")
+    if down:
+        text += "; " + _steep_way(down, None, "the way down")
+    return text
+
+
+def _steep_way(sections: list[dict], steep_m: int | None, way: str) -> str:
+    if not sections:
+        return f"{way} stays on slopes under 30°"
+    on_track = max(s["steepest_on_track"] for s in sections)
+    steepest = max(s["steepest"] for s in sections)
+    aspects = sorted({s["aspect"] for s in sections if s.get("aspect")})
+    text = f"about {steep_m} m of {way} on 30° and more" if steep_m else f"{way}: steep parts"
+    if on_track:
+        text += f", up to {avalanche.CLASS_DEGREES[on_track]}"
+    if steepest > on_track:
+        text += f", slopes up to {avalanche.CLASS_DEGREES[steepest]} above the track"
+    return text + (f", facing {', '.join(aspects)}" if aspects else "")
 
 
 def plan_custom_route(places: list[str], max_trail: str) -> ToolOutput:

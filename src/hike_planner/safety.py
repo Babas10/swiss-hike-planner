@@ -126,6 +126,20 @@ def ski_alerts(route: dict, assessment: avalanche.Assessment) -> list[dict]:
                     ),
                 }
             )
+    descent = route.get("descent") or {}
+    if descent.get("kind") == "elsewhere":
+        alerts.append(
+            {
+                "level": "warn",
+                "kind": "ski_down_elsewhere",
+                "descent": route.get("descent_m"),
+                "text": (
+                    f"The descent ({route.get('descent_m')} m) ends at another place than the "
+                    "start and is not drawn here: read the SAC description and plan the way "
+                    "home from there."
+                ),
+            }
+        )
     return alerts
 
 
