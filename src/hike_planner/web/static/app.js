@@ -180,7 +180,8 @@ slopeLegend.onAdd = () => {
   const box = L.DomUtil.create("div", "slope-legend");
   const row = (k, label) => {
     const [r, g, b, a] = SLOPE_BANDS[k];
-    return `<li><i class="swatch band-${k}" style="--fill:rgba(${r},${g},${b},${a});--rim:rgb(${r * 0.8 | 0},${g * 0.8 | 0},${b * 0.8 | 0})"></i>${label}</li>`;
+    const over = (c) => Math.round(255 - (255 - c) * Math.min(1, a * 2)); // twice as strong, on white
+    return `<li><i class="swatch band-${k}" style="--fill:rgb(${over(r)},${over(g)},${over(b)});--rim:rgb(${r * 0.7 | 0},${g * 0.7 | 0},${b * 0.7 | 0})"></i>${label}</li>`;
   };
   box.innerHTML = `<b>${t("Slopes over 30°")}</b><ul>${row(1, "30–35°")}${row(2, "35–40°")}${row(3, t("40° and more"))}</ul>`;
   return box;
@@ -309,8 +310,9 @@ function smoothBand(band, k, size, radius) {
 // reduced motion, and paused in a hidden tab.
 
 const IBEX = {
-  minZoom: 12, maxAnimals: 8, homeM: 450, avoidPx: 40, speedPx: 9,
-  printEveryPx: 9, printLifeS: 30, maxPrints: 400, stepMs: 140,
+  minZoom: 12, maxAnimals: 8, homeM: 250, avoidPx: 40, speedPx: 4,
+  printEveryPx: 6, printLifeS: 60, maxPrints: 500, stepMs: 220,
+  restMs: [6000, 16000], walkChance: 0.5, // after a rest, half the time they stay a while longer
 };
 const ibex = { layerOn: false, animals: [], prints: [], avoid: [], frame: null, last: 0 };
 const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
@@ -332,7 +334,7 @@ function syncIbex() {
     const before = gl.getLayer("churches") ? "churches" : undefined; // under every name
     gl.addLayer({
       id: "ibex-prints", type: "symbol", source: "ibex-prints", minzoom: IBEX.minZoom,
-      layout: { "icon-image": "ibex-print", "icon-size": ["interpolate", ["linear"], ["zoom"], 12, 0.8, 16, 1.5], "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
+      layout: { "icon-image": "ibex-print", "icon-size": ["interpolate", ["linear"], ["zoom"], 12, 1.1, 16, 2], "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
         "icon-allow-overlap": true, "icon-ignore-placement": true },
       paint: { "icon-opacity": ["get", "o"] },
     }, before);
@@ -424,6 +426,7 @@ function moveIbex(gl, now, dt) {
   for (const a of ibex.animals) {
     if (a.mode !== "walk") {
       if (now < a.until) continue;
+      if (a.random() > IBEX.walkChance) { a.until = now + IBEX.restMs[0]; continue; } // not yet
       // Rested: off to somewhere else near home, not across the hike.
       for (let tries = 0; tries < 6; tries++) {
         const target = offset(a.home.at, a.random() * 360, a.random() * IBEX.homeM);
@@ -437,8 +440,8 @@ function moveIbex(gl, now, dt) {
     const stride = IBEX.speedPx * dt;
     if (left <= stride) {
       a.at = a.target;
-      a.mode = a.random() < 0.4 ? "graze" : "stand";
-      a.until = now + 2000 + a.random() * 5000;
+      a.mode = a.random() < 0.6 ? "graze" : "stand";
+      a.until = now + IBEX.restMs[0] + a.random() * (IBEX.restMs[1] - IBEX.restMs[0]);
       continue;
     }
     a.heading = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
@@ -470,7 +473,7 @@ function drawIbex(gl, now = performance.now()) {
     type: "FeatureCollection",
     features: ibex.prints.map((pr) => ({
       type: "Feature", geometry: { type: "Point", coordinates: pr.at },
-      properties: { rot: pr.rot, o: Math.max(0, 0.9 * (1 - (now - pr.born) / (IBEX.printLifeS * 1000))) },
+      properties: { rot: pr.rot, o: Math.max(0, 1 - ((now - pr.born) / (IBEX.printLifeS * 1000)) ** 2) }, // fade late
     })),
   });
 }
