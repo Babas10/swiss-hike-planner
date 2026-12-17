@@ -54,7 +54,18 @@ const OVERLAYS = {
 // The slopes of 30° and more. On the Hikerli map they are drawn into the map itself, under
 // the roads, icons and names, cleaned and in soft colours (see styleSlopes); on the plain
 // map, swisstopo's own tiles.
-const plainSlopes = geoTiles("ch.swisstopo.hangneigung-ueber_30", "png", { opacity: 0.5, maxNativeZoom: 17, className: "slope-tiles" });
+// On the plain map: the same drawing, made in canvas tiles.
+const PlainSlopes = L.GridLayer.extend({
+  createTile(coords, done) {
+    const tile = document.createElement("canvas");
+    tile.width = tile.height = 256;
+    styledSlopes(coords.z, coords.x, coords.y)
+      .then((canvas) => { if (canvas) tile.getContext("2d").drawImage(canvas, 0, 0); done(null, tile); })
+      .catch((error) => done(error, tile));
+    return tile;
+  },
+});
+const plainSlopes = new PlainSlopes({ maxNativeZoom: 17, maxZoom: 18, minZoom: 9, className: "slope-tiles" });
 const SlopeLayer = L.Layer.extend({
   onAdd() { this.shown = true; syncSlopes(); return this; },
   onRemove() { this.shown = false; syncSlopes(); return this; },
@@ -141,7 +152,10 @@ const SLOPE_TILES = `${WMTS}/ch.swisstopo.hangneigung-ueber_30/default/current/3
 // swisstopo's legend colours, each to a band: 30–35°, 35–40°, 40° and more.
 const SLOPE_LEGEND = [[242, 229, 10, 1], [244, 111, 36, 2], [222, 5, 91, 3], [200, 137, 187, 3], [75, 75, 75, 3]];
 const SLOPE_BANDS = [null, [240, 206, 70, 0.26], [236, 142, 60, 0.34], [198, 70, 86, 0.38]];
-const SLOPE_SMOOTH_PX = 3; // shapes narrower than about 2 x this are dropped, edges rounded
+// Smoothing in tile pixels: about 22 m around each point, so shapes narrower than about
+// 45 m go and edges round off the same at every zoom; zoomed out, at least 6 px (about
+// 40 m at zoom 14), so the overview stays simple.
+const smoothRadius = (z) => Math.max(6, Math.round(22 / (156543 * Math.cos(46.8 * Math.PI / 180) / 2 ** z)));
 
 function syncSlopes() {
   const want = Boolean(OVERLAYS.slopes?.shown);
@@ -163,29 +177,48 @@ function syncSlopes() {
   else map.removeLayer(plainSlopes);
 }
 
+// One tile of swisstopo's slopes, redrawn; null where there is none (outside Switzerland,
+// or no steep slope at all). It is smoothed with a margin from its eight neighbours, so
+// the shapes run on across tile edges without seams.
+async function fetchSlopeBitmap(z, x, y, signal) {
+  const response = await fetch(`${SLOPE_TILES}/${z}/${x}/${y}.png`, { signal });
+  return response.ok ? createImageBitmap(await response.blob()) : null;
+}
+
+async function styledSlopes(z, x, y, signal) {
+  const size = 256, margin = smoothRadius(z) + 2;
+  const around = [-1, 0, 1].flatMap((dy) => [-1, 0, 1].map((dx) => [dx, dy]));
+  const bitmaps = await Promise.all(around.map(([dx, dy]) => fetchSlopeBitmap(z, x + dx, y + dy, signal).catch(() => null)));
+  if (!bitmaps[4]) return null;
+  const wide = size + 2 * margin;
+  const work = new OffscreenCanvas(wide, wide);
+  const wctx = work.getContext("2d", { willReadFrequently: true });
+  around.forEach(([dx, dy], i) => {
+    if (bitmaps[i]) wctx.drawImage(bitmaps[i], margin + dx * size, margin + dy * size, size, size);
+  });
+  const image = wctx.getImageData(0, 0, wide, wide);
+  styleSlopes(image.data, wide, smoothRadius(z));
+  wctx.putImageData(image, 0, 0);
+  const canvas = new OffscreenCanvas(size, size);
+  canvas.getContext("2d").drawImage(work, margin, margin, size, size, 0, 0, size, size);
+  return canvas;
+}
+
 let emptyTile = null;
 async function loadSlopeTile(params, abort) {
   const [z, x, y] = params.url.slice("slopes://".length).split("/").map(Number);
-  const response = await fetch(`${SLOPE_TILES}/${z}/${x}/${y}.png`, { signal: abort.signal });
-  if (!response.ok) { // outside Switzerland, or no steep slope at all
+  const canvas = await styledSlopes(z, x, y, abort.signal);
+  if (!canvas) {
     emptyTile ??= await (await new OffscreenCanvas(1, 1).convertToBlob()).arrayBuffer();
     return { data: emptyTile.slice(0) };
   }
-  const bitmap = await createImageBitmap(await response.blob());
-  const size = bitmap.width;
-  const canvas = new OffscreenCanvas(size, size);
-  const ctx = canvas.getContext("2d", { willReadFrequently: true });
-  ctx.drawImage(bitmap, 0, 0);
-  const image = ctx.getImageData(0, 0, size, size);
-  styleSlopes(image.data, size);
-  ctx.putImageData(image, 0, 0);
   return { data: await (await canvas.convertToBlob({ type: "image/png" })).arrayBuffer() };
 }
 
 // swisstopo's pixels to soft shapes: each pixel to its band, every band smoothed (a box
 // average, kept where at least half is steep: specks go, edges round), then drawn with a
 // darker rim, and the steepest band hatched.
-function styleSlopes(px, size) {
+function styleSlopes(px, size, radius) {
   const n = size * size;
   const band = new Uint8Array(n);
   for (let i = 0; i < n; i++) {
@@ -199,7 +232,7 @@ function styleSlopes(px, size) {
   }
   const out = new Uint8Array(n);
   for (let k = 1; k <= 3; k++) {
-    const kept = smoothBand(band, k, size, SLOPE_SMOOTH_PX);
+    const kept = smoothBand(band, k, size, radius);
     for (let i = 0; i < n; i++) if (kept[i]) out[i] = k;
   }
   for (let y = 0; y < size; y++) {
@@ -210,7 +243,7 @@ function styleSlopes(px, size) {
         const rim = (x > 0 && out[i - 1] < k) || (x < size - 1 && out[i + 1] < k)
           || (y > 0 && out[i - size] < k) || (y < size - 1 && out[i + size] < k);
         if (rim) { r *= 0.8; g *= 0.8; b *= 0.8; a += 0.25; } // a pencil outline
-        else if (k === 3 && (x - y + 1024) % 12 === 0) { r *= 0.75; g *= 0.75; b *= 0.75; a += 0.22; } // light hatching
+        else if (k === 3 && (x - y + 4096) % 16 === 0) { r *= 0.75; g *= 0.75; b *= 0.75; a += 0.22; } // light hatching; 16 divides 256, so it runs on across tiles
       }
       px[i * 4] = r; px[i * 4 + 1] = g; px[i * 4 + 2] = b; px[i * 4 + 3] = Math.round(a * 255);
     }
