@@ -72,16 +72,30 @@ const SlopeLayer = L.Layer.extend({
   getAttribution() { return '&copy; <a href="https://www.swisstopo.admin.ch/">swisstopo</a>'; },
 });
 OVERLAYS.slopes = new SlopeLayer();
+// Ibex wandering about the high summits of the Hikerli map: decoration, not data.
+const IbexLayer = L.Layer.extend({
+  onAdd() { this.shown = true; remember("hikerli.ibex", "on"); syncIbex(); return this; },
+  onRemove() { this.shown = false; remember("hikerli.ibex", "off"); syncIbex(); return this; },
+});
+OVERLAYS.ibex = new IbexLayer();
 L.control.layers(choices, {
   [t("Slopes over 30°")]: OVERLAYS.slopes,
   [t("Ski routes")]: OVERLAYS.skiRoutes,
   [t("Wildlife rest areas")]: OVERLAYS.wildlife,
+  [t("Ibex")]: OVERLAYS.ibex,
 }, { position: "topright" }).addTo(map);
+// On unless the visitor turned them off; after this script has run (the ibex code is below).
+queueMicrotask(() => {
+  let off = false;
+  try { off = localStorage.getItem("hikerli.ibex") === "off"; } catch { /* default: on */ }
+  if (!off) OVERLAYS.ibex.addTo(map);
+});
 map.on("baselayerchange", (e) => {
   const name = Object.keys(BASEMAPS).find((k) => BASEMAPS[k] === e.layer);
   try { localStorage.setItem("hikerli.map", name); } catch { /* not remembered */ }
   mapSeason();
   syncSlopes();
+  syncIbex();
 });
 map.createPane("hikerliMap").style.zIndex = 150; // under the trail tiles (tilePane is 200)
 BASEMAPS.hikerli.on("add", showHikerliMap);
@@ -92,7 +106,9 @@ const MAPLIBRE = "https://cdn.jsdelivr.net/npm/maplibre-gl@5.24.1/dist/maplibre-
 const BRIDGE = "https://cdn.jsdelivr.net/npm/@maplibre/maplibre-gl-leaflet@0.1.4/leaflet-maplibre-gl.js";
 // Each icon has a snowy twin for the winter map: "hikerli-chalet" and "hikerli-chalet-snow".
 const ICONS = Object.fromEntries(["chalet", "village", "town", "church", "firs", "houses", "houses-few", "houses-fewer"]
-  .flatMap((name) => [[`hikerli-${name}`, name], [`hikerli-${name}-snow`, `${name}-snow`]]));
+  .flatMap((name) => [[`hikerli-${name}`, name], [`hikerli-${name}-snow`, `${name}-snow`]])
+  .concat(["stand", "walk1", "walk2", "walk3", "graze"].flatMap((pose) => ["left", "right"].map((side) => `ibex-${pose}-${side}`)).map((n) => [n, n]))
+  .concat([["ibex-print", "ibex-print"]]));
 const ELEVATION_CREDIT = "Elevation: Mapzen, AWS Terrain Tiles";
 const hikerli = { layer: null, edition: null, line: null, loading: null };
 
@@ -137,7 +153,8 @@ async function showHikerliMap() {
     gl.on("styleimagemissing", (e) => {
       if (icons[e.id] && !gl.hasImage(e.id)) gl.addImage(e.id, icons[e.id], { pixelRatio: 2 });
     });
-    gl.on("style.load", () => { applySnowLine(); syncSlopes(); });
+    gl.on("style.load", () => { applySnowLine(); syncSlopes(); syncIbex(); });
+    gl.on("moveend", () => ibex.layerOn && placeHerds());
     mapSeason();
   } catch {
     hikerli.loading = null; // offline or blocked: keep the plain map
@@ -157,8 +174,22 @@ const SLOPE_BANDS = [null, [240, 206, 70, 0.26], [236, 142, 60, 0.34], [198, 70,
 // 40 m at zoom 14), so the overview stays simple.
 const smoothRadius = (z) => Math.max(6, Math.round(22 / (156543 * Math.cos(46.8 * Math.PI / 180) / 2 ** z)));
 
+// The legend, in the same colours, rim and hatching as the drawing; shown with the layer.
+const slopeLegend = L.control({ position: "bottomright" });
+slopeLegend.onAdd = () => {
+  const box = L.DomUtil.create("div", "slope-legend");
+  const row = (k, label) => {
+    const [r, g, b, a] = SLOPE_BANDS[k];
+    return `<li><i class="swatch band-${k}" style="--fill:rgba(${r},${g},${b},${a});--rim:rgb(${r * 0.8 | 0},${g * 0.8 | 0},${b * 0.8 | 0})"></i>${label}</li>`;
+  };
+  box.innerHTML = `<b>${t("Slopes over 30°")}</b><ul>${row(1, "30–35°")}${row(2, "35–40°")}${row(3, t("40° and more"))}</ul>`;
+  return box;
+};
+
 function syncSlopes() {
   const want = Boolean(OVERLAYS.slopes?.shown);
+  if (want) slopeLegend.addTo(map);
+  else slopeLegend.remove();
   const gl = map.hasLayer(BASEMAPS.hikerli) ? hikerli.layer?.getMaplibreMap() : null;
   if (gl && !gl.isStyleLoaded()) {
     gl.once("idle", syncSlopes); // still loading: once it is drawn
@@ -168,7 +199,7 @@ function syncSlopes() {
         gl.addSource("slopes", { type: "raster", tiles: ["slopes://{z}/{x}/{y}"], tileSize: 256, minzoom: 9, maxzoom: 17 });
       }
       gl.addLayer({ id: "slopes", type: "raster", source: "slopes", paint: { "raster-resampling": "linear", "raster-fade-duration": 0 } },
-        gl.getLayer("park") ? "park" : undefined); // under roads, icons and names
+        gl.getLayer("forest_firs") ? "forest_firs" : undefined); // under firs, chalets, water, roads and names
     } else if (!want && gl.getLayer("slopes")) {
       gl.removeLayer("slopes");
     }
@@ -269,6 +300,179 @@ function smoothBand(band, k, size, radius) {
     }
   }
   return kept;
+}
+
+// ---------- ibex on the high summits ----------
+// A few ibex live near the summits over 2000 m in view (the same ones each time: the
+// choice is seeded by the peak). They wander, stop, graze, and leave hoof prints that
+// fade. Never near the hike's line, only zoomed in, still when the visitor asks for
+// reduced motion, and paused in a hidden tab.
+
+const IBEX = {
+  minZoom: 12, maxAnimals: 8, homeM: 450, avoidPx: 40, speedPx: 9,
+  printEveryPx: 9, printLifeS: 30, maxPrints: 400, stepMs: 140,
+};
+const ibex = { layerOn: false, animals: [], prints: [], avoid: [], frame: null, last: 0 };
+const stillMotion = matchMedia("(prefers-reduced-motion: reduce)");
+
+function remember(key, value) { try { localStorage.setItem(key, value); } catch { /* not kept */ } }
+
+function ibexMap() {
+  return map.hasLayer(BASEMAPS.hikerli) ? hikerli.layer?.getMaplibreMap() : null;
+}
+
+function syncIbex() {
+  const gl = ibexMap();
+  ibex.layerOn = Boolean(OVERLAYS.ibex?.shown && gl);
+  if (!gl) return stopIbex();
+  if (!gl.isStyleLoaded()) { gl.once("idle", syncIbex); return; }
+  if (!gl.getSource("ibex")) {
+    gl.addSource("ibex", { type: "geojson", data: emptyCollection() });
+    gl.addSource("ibex-prints", { type: "geojson", data: emptyCollection() });
+    const before = gl.getLayer("churches") ? "churches" : undefined; // under every name
+    gl.addLayer({
+      id: "ibex-prints", type: "symbol", source: "ibex-prints", minzoom: IBEX.minZoom,
+      layout: { "icon-image": "ibex-print", "icon-size": ["interpolate", ["linear"], ["zoom"], 12, 0.8, 16, 1.5], "icon-rotate": ["get", "rot"], "icon-rotation-alignment": "map",
+        "icon-allow-overlap": true, "icon-ignore-placement": true },
+      paint: { "icon-opacity": ["get", "o"] },
+    }, before);
+    gl.addLayer({
+      id: "ibex", type: "symbol", source: "ibex", minzoom: IBEX.minZoom,
+      layout: { "icon-image": ["get", "icon"], "icon-anchor": "bottom", "icon-allow-overlap": true, "icon-ignore-placement": true,
+        "icon-size": ["interpolate", ["linear"], ["zoom"], 12, 1, 15, 1.4, 17, 1.8] },
+    }, before);
+  }
+  for (const id of ["ibex", "ibex-prints"]) gl.setLayoutProperty(id, "visibility", ibex.layerOn ? "visible" : "none");
+  if (ibex.layerOn) { placeHerds(); gl.once("idle", placeHerds); startIbex(); } else stopIbex(); // peaks arrive with the tiles
+}
+
+const emptyCollection = () => ({ type: "FeatureCollection", features: [] });
+
+// A number in [0, 1) from a peak, so its herd is the same at every visit.
+function seeded(seed) {
+  let h = 2166136261;
+  for (const c of seed) h = Math.imul(h ^ c.charCodeAt(0), 16777619);
+  return () => { h = Math.imul(h ^ (h >>> 15), 2246822507); h = Math.imul(h ^ (h >>> 13), 3266489909); return ((h ^= h >>> 16) >>> 0) / 4294967296; };
+}
+
+const metresPerPixel = (gl) => 156543.03 * Math.cos(gl.getCenter().lat * Math.PI / 180) / 2 ** gl.getZoom();
+const tooNearHike = (gl, lngLat) => {
+  const p = gl.project(lngLat);
+  return ibex.avoid.some(([lat, lon]) => {
+    const q = gl.project([lon, lat]);
+    return Math.hypot(p.x - q.x, p.y - q.y) < IBEX.avoidPx;
+  });
+};
+
+function placeHerds() {
+  const gl = ibexMap();
+  if (!gl || !ibex.layerOn) return;
+  if (gl.getZoom() < IBEX.minZoom) { ibex.animals = []; return; }
+  const bounds = gl.getBounds();
+  const peaks = gl.querySourceFeatures("base_v1.0.0", { sourceLayer: "mountain_peak" })
+    .filter((f) => Number(f.properties.ele) >= 2000 && bounds.contains(f.geometry.coordinates))
+    .map((f) => ({ key: `${f.properties["name:latin"] || ""}${f.geometry.coordinates.map((c) => c.toFixed(3))}`, at: f.geometry.coordinates }));
+  const unique = [...new Map(peaks.map((p) => [p.key, p])).values()].sort((a, b) => (a.key < b.key ? -1 : 1));
+  // Every third peak or so has a herd, chosen by the peak itself.
+  const homes = unique.filter((p) => seeded(p.key)() < 0.35);
+  const keep = ibex.animals.filter((a) => homes.some((h) => h.key === a.home.key));
+  const animals = [...keep];
+  for (const home of homes) {
+    if (animals.length >= IBEX.maxAnimals) break;
+    if (animals.some((a) => a.home.key === home.key)) continue;
+    const random = seeded(home.key + "herd");
+    const size = 1 + Math.floor(random() * 3); // 1 to 3 together
+    for (let i = 0; i < size && animals.length < IBEX.maxAnimals; i++) {
+      const start = offset(home.at, random() * 360, (0.25 + random() * 0.6) * IBEX.homeM);
+      if (tooNearHike(gl, start)) continue;
+      animals.push({ home, at: start, target: null, heading: random() * 360, mode: "stand", until: 0, step: 0, sincePrint: 0, foot: 0, random });
+    }
+  }
+  ibex.animals = animals;
+  drawIbex(gl);
+}
+
+// A point `metres` from `[lon, lat]` towards `bearing` degrees (flat Earth: a few hundred metres).
+function offset([lon, lat], bearing, metres) {
+  const rad = bearing * Math.PI / 180;
+  return [lon + metres * Math.sin(rad) / (111320 * Math.cos(lat * Math.PI / 180)), lat + metres * Math.cos(rad) / 110540];
+}
+
+function startIbex() {
+  if (ibex.frame || stillMotion.matches) return;
+  const tick = (now) => {
+    ibex.frame = requestAnimationFrame(tick);
+    if (document.hidden || now - ibex.last < 50) return; // about 20 frames a second is plenty
+    const dt = Math.min(0.25, (now - (ibex.last || now)) / 1000);
+    ibex.last = now;
+    const gl = ibexMap();
+    if (gl && gl.getZoom() >= IBEX.minZoom) { moveIbex(gl, now, dt); drawIbex(gl, now); }
+  };
+  ibex.frame = requestAnimationFrame(tick);
+}
+
+function stopIbex() {
+  if (ibex.frame) cancelAnimationFrame(ibex.frame);
+  ibex.frame = null;
+  ibex.last = 0;
+  const gl = ibexMap();
+  if (gl?.getSource("ibex")) { gl.getSource("ibex").setData(emptyCollection()); gl.getSource("ibex-prints").setData(emptyCollection()); }
+}
+
+function moveIbex(gl, now, dt) {
+  const mpp = metresPerPixel(gl);
+  for (const a of ibex.animals) {
+    if (a.mode !== "walk") {
+      if (now < a.until) continue;
+      // Rested: off to somewhere else near home, not across the hike.
+      for (let tries = 0; tries < 6; tries++) {
+        const target = offset(a.home.at, a.random() * 360, a.random() * IBEX.homeM);
+        if (!tooNearHike(gl, target)) { a.target = target; a.mode = "walk"; break; }
+      }
+      if (a.mode !== "walk") a.until = now + 3000;
+      continue;
+    }
+    const p = gl.project(a.at), q = gl.project(a.target);
+    const dx = q.x - p.x, dy = q.y - p.y, left = Math.hypot(dx, dy);
+    const stride = IBEX.speedPx * dt;
+    if (left <= stride) {
+      a.at = a.target;
+      a.mode = a.random() < 0.4 ? "graze" : "stand";
+      a.until = now + 2000 + a.random() * 5000;
+      continue;
+    }
+    a.heading = (Math.atan2(dx, -dy) * 180 / Math.PI + 360) % 360;
+    const moved = gl.unproject([p.x + dx / left * stride, p.y + dy / left * stride]);
+    a.at = [moved.lng, moved.lat];
+    a.step = Math.floor(now / IBEX.stepMs) % 4;
+    a.sincePrint += stride;
+    if (a.sincePrint >= IBEX.printEveryPx) {
+      a.sincePrint = 0;
+      a.foot = 1 - a.foot; // left, right, left: a track
+      const side = offset(a.at, a.heading + (a.foot ? 90 : -90), 2.5 * mpp);
+      ibex.prints.push({ at: side, rot: a.heading, born: now });
+    }
+  }
+  const oldest = now - IBEX.printLifeS * 1000;
+  ibex.prints = ibex.prints.filter((pr) => pr.born > oldest).slice(-IBEX.maxPrints);
+}
+
+function drawIbex(gl, now = performance.now()) {
+  const pose = (a) => (a.mode === "walk" ? ["walk1", "walk2", "walk3", "walk2"][a.step] : a.mode);
+  gl.getSource("ibex")?.setData({
+    type: "FeatureCollection",
+    features: ibex.animals.map((a) => ({
+      type: "Feature", geometry: { type: "Point", coordinates: a.at },
+      properties: { icon: `ibex-${pose(a)}-${a.heading > 180 ? "left" : "right"}` },
+    })),
+  });
+  gl.getSource("ibex-prints")?.setData({
+    type: "FeatureCollection",
+    features: ibex.prints.map((pr) => ({
+      type: "Feature", geometry: { type: "Point", coordinates: pr.at },
+      properties: { rot: pr.rot, o: Math.max(0, 0.9 * (1 - (now - pr.born) / (IBEX.printLifeS * 1000))) },
+    })),
+  });
 }
 
 // Winter from the snow line: typical for the month, moved by the opened hike's forecast
@@ -1026,6 +1230,7 @@ function routeBounds() {
 function drawRoute(d) {
   routeLayer.clearLayers();
   const latlngs = d.profile.map((p) => [p[2], p[3]]);
+  ibex.avoid = latlngs.filter((_, i) => i % 5 === 0); // every ~100 m is close enough
   const ski = d.kind === "ski";
   // White casing so the line reads on top of the busy national map.
   L.polyline(latlngs, { color: "#fff", weight: 9, opacity: 0.9 }).addTo(routeLayer);
