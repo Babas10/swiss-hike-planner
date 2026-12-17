@@ -173,6 +173,13 @@ whether the snow froze overnight. That matters for wet snow, which follows the d
 dry slabs it says that an early start does not help. Every page ends with a reminder to
 carry a transceiver, shovel and probe: it is a planning aid that cannot see the snow.
 
+On the Hikerli map the slopes are drawn into the map itself, under the firs, chalets,
+roads and names: the browser redraws swisstopo's tiles as soft shapes (smoothed by zoom,
+with a margin from the neighbouring tiles so there are no seams) in three bands, with a
+legend. For fun, a few ibex wander near the summits over 2000 m and leave hoof prints
+that fade; they keep off the hike's line, stand still for visitors who ask for reduced
+motion, and can be turned off in the layers menu.
+
 ## Evaluation
 
 `hike-eval` runs the agent on the requests in `evals/cases/` (one TOML file each: a
