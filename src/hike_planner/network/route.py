@@ -128,7 +128,9 @@ def to_record(route: Route) -> tuple[dict, list[list[float]]]:
         if m >= 50
     ]
     record = {
-        "id": store.CUSTOM_PREFIX + hashlib.sha1(key).hexdigest()[:10],
+        # A short stable id, not security (changing it would change every stored id).
+        # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+        "id": store.CUSTOM_PREFIX + hashlib.sha1(key, usedforsecurity=False).hexdigest()[:10],
         "title": route.name,
         "canton": None,
         "distance_km": round(route.length_m / 1000, 1),

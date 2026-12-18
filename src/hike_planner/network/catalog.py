@@ -326,7 +326,9 @@ def to_card_route(conn, d: Destination, hike: network.Route, canton: str | None)
     key = f"{d.name}|{d.node}|{start.name}|{end.name}|{hike.max_rank}".encode()
     lats_lons = [(p[2], p[3]) for p in profile]
     route = cards.Route(
-        id=GENERATED_PREFIX + hashlib.sha1(key).hexdigest()[:10],
+        # A short stable id, not security (changing it would change every stored id).
+        # nosemgrep: python.lang.security.insecure-hash-algorithms.insecure-hash-algorithm-sha1
+        id=GENERATED_PREFIX + hashlib.sha1(key, usedforsecurity=False).hexdigest()[:10],
         route_number=0,
         title=hike.name,
         canton=canton,

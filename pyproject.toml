@@ -43,3 +43,8 @@ packages = ["src/hike_planner"]
 
 [tool.ruff]
 line-length = 100
+
+[tool.bandit]
+# B608 (SQL built from strings): reviewed. The SQL is put together from constants, column
+# lists and numbers checked first (store._within); user values always go in as %s parameters.
+skips = ["B608"]
