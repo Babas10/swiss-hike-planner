@@ -1,0 +1,236 @@
+# Hikerli's CI, run in the cluster by Pipelines-as-Code (see the PipelineRuns beside this file).
+#   pull request:   checks only
+#   push to main:   checks, then build, scan and SBOM (image tagged with the commit)
+#   tag vX.Y.Z:     the same, image tagged X.Y.Z, then the chart is bumped on main and Argo CD deploys it
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: hikerli-ci
+spec:
+  params:
+    - name: repo_url
+    - name: revision
+    - name: git_ref          # "main", or "refs/tags/v0.6.7" for a release
+    - name: build
+      default: "false"
+    - name: image_repo
+      default: quay.io/edubois10/hikerli-app
+  workspaces:
+    - name: source
+    - name: registry-auth    # config.json for quay (from Vault through ESO)
+      optional: true
+    - name: git-auth         # the GitHub App's short-lived token, for the release commit
+      optional: true
+
+  tasks:
+    - name: fetch
+      taskRef:
+        resolver: cluster
+        params:
+          - { name: kind, value: task }
+          - { name: name, value: git-clone }
+          - { name: namespace, value: openshift-pipelines }
+      params:
+        - { name: URL, value: $(params.repo_url) }
+        - { name: REVISION, value: $(params.revision) }
+        - { name: DEPTH, value: "0" }           # the whole history, for gitleaks
+      workspaces:
+        - { name: output, workspace: source }
+
+    # ---------- checks: on every run ----------
+    - name: python-checks
+      runAfter: [fetch]
+      workspaces:
+        - { name: source, workspace: source }
+      taskSpec:
+        workspaces:
+          - name: source
+        steps:
+          - name: lint-test-audit
+            image: registry.access.redhat.com/ubi9/python-312:latest
+            workingDir: $(workspaces.source.path)
+            env:
+              - { name: HOME, value: /tmp }
+              - { name: PIP_DISABLE_PIP_VERSION_CHECK, value: "1" }
+            script: |
+              set -eu
+              python -m venv /tmp/venv && . /tmp/venv/bin/activate
+              pip install -q ".[dev,data]" "bandit[toml]" pip-audit
+              echo "== ruff";     ruff check . && ruff format --check .
+              echo "== pytest";   pytest -q tests
+              echo "== bandit";   bandit -q -r src -ll -c pyproject.toml
+              echo "== pip-audit (installed dependencies)"; pip-audit --strict --skip-editable
+
+    - name: secret-scan
+      runAfter: [fetch]
+      workspaces:
+        - { name: source, workspace: source }
+      taskSpec:
+        workspaces:
+          - name: source
+        steps:
+          - name: gitleaks
+            image: docker.io/zricethezav/gitleaks:v8.24.3
+            workingDir: $(workspaces.source.path)
+            env:
+              - { name: HOME, value: /tmp }
+            script: |
+              git config --global --add safe.directory '*'
+              gitleaks git --no-banner --redact --verbose .
+
+    - name: code-scan
+      runAfter: [fetch]
+      workspaces:
+        - { name: source, workspace: source }
+      taskSpec:
+        workspaces:
+          - name: source
+        steps:
+          - name: semgrep
+            image: docker.io/semgrep/semgrep:1.119.0
+            workingDir: $(workspaces.source.path)
+            env:
+              - { name: HOME, value: /tmp }
+              - { name: SEMGREP_SEND_METRICS, value: "off" }
+            script: |
+              semgrep scan --config p/python --config p/javascript --error --metrics off src
+
+    # ---------- image: on pushes and tags ----------
+    - name: meta
+      runAfter: [python-checks, secret-scan, code-scan]
+      when:
+        - { input: $(params.build), operator: in, values: ["true"] }
+      params:
+        - { name: git_ref, value: $(params.git_ref) }
+        - { name: revision, value: $(params.revision) }
+        - { name: image_repo, value: $(params.image_repo) }
+      taskSpec:
+        params:
+          - name: git_ref
+          - name: revision
+          - name: image_repo
+        results:
+          - name: version    # "" unless this is a release tag
+          - name: image
+        steps:
+          - name: tag
+            image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+            script: |
+              set -eu
+              ref="$(params.git_ref)"
+              case "$ref" in
+                refs/tags/v*)
+                  version="${ref#refs/tags/v}"
+                  echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "tag $ref is not vX.Y.Z"; exit 1; }
+                  tag="$version" ;;
+                *) version=""; tag="$(params.revision)" ;;
+              esac
+              printf %s "$version" > "$(results.version.path)"
+              printf %s "$(params.image_repo):$tag" > "$(results.image.path)"
+              echo "image $(params.image_repo):$tag"
+
+    - name: build
+      runAfter: [meta]
+      taskRef:
+        resolver: cluster
+        params:
+          - { name: kind, value: task }
+          - { name: name, value: buildah }
+          - { name: namespace, value: openshift-pipelines }
+      params:
+        - { name: IMAGE, value: $(tasks.meta.results.image) }
+        - { name: DOCKERFILE, value: ./Containerfile }
+        - { name: CONTEXT, value: . }
+      workspaces:
+        - { name: source, workspace: source }
+        - { name: dockerconfig, workspace: registry-auth }
+
+    - name: image-scan
+      runAfter: [build]
+      params:
+        - { name: image, value: "$(tasks.build.results.IMAGE_URL)@$(tasks.build.results.IMAGE_DIGEST)" }
+      workspaces:
+        - { name: registry-auth, workspace: registry-auth }
+      taskSpec:
+        params:
+          - name: image
+        workspaces:
+          - name: registry-auth
+        steps:
+          - name: trivy
+            image: docker.io/aquasec/trivy:0.63.0
+            env:
+              - { name: HOME, value: /tmp }
+              - { name: DOCKER_CONFIG, value: $(workspaces.registry-auth.path) }
+            script: |
+              # The full report for the log, then fail only on critical issues that have a fix.
+              trivy image --quiet --cache-dir /tmp/trivy --scanners vuln --severity HIGH,CRITICAL "$(params.image)"
+              trivy image --quiet --cache-dir /tmp/trivy --scanners vuln --severity CRITICAL --ignore-unfixed --exit-code 1 "$(params.image)"
+
+    - name: sbom
+      runAfter: [build]
+      params:
+        - { name: image, value: "$(tasks.build.results.IMAGE_URL)@$(tasks.build.results.IMAGE_DIGEST)" }
+      workspaces:
+        - { name: registry-auth, workspace: registry-auth }
+      taskSpec:
+        params:
+          - name: image
+        workspaces:
+          - name: registry-auth
+        volumes:
+          - { name: out, emptyDir: {} }
+        steps:
+          - name: syft
+            image: docker.io/anchore/syft:v1.26.1
+            env:
+              - { name: HOME, value: /tmp }
+              - { name: DOCKER_CONFIG, value: $(workspaces.registry-auth.path) }
+            volumeMounts:
+              - { name: out, mountPath: /out }
+            args: ["scan", "registry:$(params.image)", "-o", "cyclonedx-json=/out/sbom.cdx.json"]
+          - name: attach
+            # The SBOM goes next to the image in quay, linked to its digest (OCI referrer).
+            image: ghcr.io/oras-project/oras:v1.2.3
+            env:
+              - { name: HOME, value: /tmp }
+            volumeMounts:
+              - { name: out, mountPath: /out }
+            workingDir: /out
+            args: ["attach", "--registry-config", "$(workspaces.registry-auth.path)/config.json",
+                   "--artifact-type", "application/vnd.cyclonedx+json", "$(params.image)", "sbom.cdx.json"]
+
+    # ---------- release: on vX.Y.Z tags ----------
+    - name: release
+      runAfter: [image-scan, sbom]
+      when:
+        - { input: $(tasks.meta.results.version), operator: notin, values: [""] }
+      params:
+        - { name: repo_url, value: $(params.repo_url) }
+        - { name: version, value: $(tasks.meta.results.version) }
+      workspaces:
+        - { name: git-auth, workspace: git-auth }
+      taskSpec:
+        params:
+          - name: repo_url
+          - name: version
+        workspaces:
+          - name: git-auth
+        steps:
+          - name: bump-chart
+            image: registry.access.redhat.com/ubi9/python-312:latest
+            env:
+              - { name: HOME, value: /tmp }
+            script: |
+              set -eu
+              cp "$(workspaces.git-auth.path)/.git-credentials" /tmp/.git-credentials
+              cp "$(workspaces.git-auth.path)/.gitconfig" /tmp/.gitconfig
+              git config --global user.name "hikerli-ci[bot]"
+              git config --global user.email "hikerli-ci[bot]@users.noreply.github.com"
+              git clone -q --depth 1 --branch main "$(params.repo_url)" /tmp/repo && cd /tmp/repo
+              v="$(params.version)"
+              sed -i -E "s/^version: .*/version: $v/; s/^appVersion: .*/appVersion: \"$v\"/" deploy/helm/hikerli/Chart.yaml
+              git diff --quiet && { echo "chart already at $v"; exit 0; }
+              git commit -qam "Deploy app image $v."
+              git push -q origin main
+              echo "chart bumped to $v on main: Argo CD deploys it"
