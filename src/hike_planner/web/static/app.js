@@ -884,6 +884,7 @@ function renderCards() {
     li.querySelector(".stats").innerHTML = statsHtml(route);
     li.querySelector(".why").textContent = route.why || "";
     // Mountain safety from the code, shown whatever the model wrote (alpine trail, winter snow).
+    // nosemgrep: typescript.react.security.audit.react-unsanitized-method.react-unsanitized-method -- esc() below
     li.querySelector(".why").insertAdjacentHTML("afterend", (route.alerts || []).map((a) =>
       `<p class="alert card-alert ${a.level === "warn" ? "warn" : "info"}">${esc(alertText(a))}</p>`).join(""));
     li.querySelector(".card-head").addEventListener("click", () => selectRoute(route.id));
