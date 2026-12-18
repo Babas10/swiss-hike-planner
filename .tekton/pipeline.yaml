@@ -59,7 +59,22 @@ spec:
               echo "== ruff";     ruff check . && ruff format --check .
               echo "== pytest";   pytest -q tests
               echo "== bandit";   bandit -q -r src -ll -c pyproject.toml
-              echo "== pip-audit (installed dependencies)"; pip-audit --strict --skip-editable
+              echo "== pip-audit (installed dependencies, not the app itself: it is not on PyPI)"
+              pip freeze --exclude swiss-hike-planner > /tmp/deps.txt
+              # Like the image scan: list every advisory, fail only when a fixed version exists.
+              pip-audit --strict --no-deps --disable-pip -r /tmp/deps.txt -f json -o /tmp/audit.json || true
+              python - <<'PY'
+              import json, sys
+              deps = json.load(open("/tmp/audit.json"))["dependencies"]
+              fixable = 0
+              for d in deps:
+                  for v in d.get("vulns", []):
+                      fix = ", ".join(v["fix_versions"]) or "no fix yet"
+                      print(f"{d['name']} {d['version']}  {v['id']}  fix: {fix}")
+                      fixable += bool(v["fix_versions"])
+              print(f"{fixable} with a fix available")
+              sys.exit(1 if fixable else 0)
+              PY
 
     - name: secret-scan
       runAfter: [fetch]
