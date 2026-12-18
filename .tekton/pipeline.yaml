@@ -156,6 +156,7 @@ spec:
           - name: image
         workspaces:
           - name: registry-auth
+            optional: true   # absent on pull requests: they never get push rights
         steps:
           - name: trivy
             image: docker.io/aquasec/trivy:0.63.0
@@ -178,6 +179,7 @@ spec:
           - name: image
         workspaces:
           - name: registry-auth
+            optional: true   # absent on pull requests: they never get push rights
         volumes:
           - { name: out, emptyDir: {} }
         steps:
@@ -216,6 +218,7 @@ spec:
           - name: version
         workspaces:
           - name: git-auth
+            optional: true
         steps:
           - name: bump-chart
             image: registry.access.redhat.com/ubi9/python-312:latest
