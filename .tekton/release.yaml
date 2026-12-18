@@ -1,0 +1,32 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: hikerli-release
+  annotations:
+    # A tag vX.Y.Z on main: build X.Y.Z, scan it, then bump the chart so Argo CD deploys it.
+    pipelinesascode.tekton.dev/on-event: "[push]"
+    pipelinesascode.tekton.dev/on-target-branch: "[refs/tags/v*]"
+    pipelinesascode.tekton.dev/max-keep-runs: "10"
+spec:
+  pipelineRef:
+    name: hikerli-ci
+  params:
+    - { name: repo_url, value: "{{ repo_url }}" }
+    - { name: revision, value: "{{ revision }}" }
+    - { name: git_ref, value: "{{ target_branch }}" }
+    - { name: build, value: "true" }
+  taskRunTemplate:
+    serviceAccountName: pipeline
+  workspaces:
+    - name: source
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources: { requests: { storage: 1Gi } }
+    - name: registry-auth
+      secret:
+        secretName: quay-edubois10-push
+        items: [{ key: .dockerconfigjson, path: config.json }]
+    - name: git-auth
+      secret:
+        secretName: "{{ git_auth_secret }}"
